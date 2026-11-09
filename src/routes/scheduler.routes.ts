@@ -4,6 +4,12 @@ import { SchedulingService } from '../services/SchedulingService.js';
 import { authenticate, authenticateOptional } from '../middlewares/auth.js';
 import { prisma } from '../lib/prisma.js';
 import { parseClinicalVoiceNote } from '../services/clinicalVoiceParser.js';
+import {
+  getPatientsExtendedMap,
+  upsertPatientExtendedMeta,
+  getProfessionalsExtendedMap,
+  upsertProfessionalExtendedMeta
+} from '../lib/extendedMetadata.js';
 
 interface EvaluateBody {
   professionalId: string;
@@ -235,18 +241,29 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
    * Lista profissionais cadastrados para uso no agendamento
    */
   app.get('/professionals', async (_request, reply) => {
-    const list = await prisma.professional.findMany({
-      include: {
-        user: { select: { id: true, name: true, email: true, role: true } }
-      }
-    });
+    const [list, extMap] = await Promise.all([
+      prisma.professional.findMany({
+        include: {
+          user: { select: { id: true, name: true, email: true, role: true } }
+        }
+      }),
+      getProfessionalsExtendedMap()
+    ]);
     const enrichedList = list.map((p) => {
       const emailLower = (p.user?.email || '').toLowerCase().trim();
+      const meta = extMap[p.id] || {};
       return {
         ...p,
+        phone: meta.phone || '',
+        baseAddress: meta.baseAddress || '',
+        profession: meta.profession || undefined,
+        specialties: meta.specialties || undefined,
+        color: meta.color || undefined,
         user: {
           ...p.user,
-          avatar: emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null
+          avatar:
+            meta.avatar ||
+            (emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null)
         }
       };
     });
@@ -265,8 +282,11 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       password?: string;
       profession?: string;
       specialty?: string;
+      specialties?: string[];
       councilNumber?: string;
       crm?: string;
+      phone?: string;
+      baseAddress?: string;
       latitude?: number;
       longitude?: number;
     };
@@ -277,8 +297,11 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       password,
       profession,
       specialty,
+      specialties,
       councilNumber,
       crm,
+      phone,
+      baseAddress,
       latitude,
       longitude
     } = request.body || {};
@@ -408,6 +431,13 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       }
     }
 
+    const savedProfMeta = await upsertProfessionalExtendedMeta(user.professional!.id, {
+      phone: phone ? phone.trim() : undefined,
+      baseAddress: baseAddress ? baseAddress.trim() : undefined,
+      profession: cleanProf,
+      specialties: Array.isArray(specialties) ? specialties : undefined
+    });
+
     return reply.status(201).send({
       success: true,
       generatedCredentials: {
@@ -422,10 +452,108 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         email: user.email,
         crm: user.professional!.crm,
         specialty: user.professional!.specialty,
+        phone: savedProfMeta.phone || '',
+        baseAddress: savedProfMeta.baseAddress || '',
+        profession: savedProfMeta.profession || cleanProf,
         latitude: user.professional!.latitude,
         longitude: user.professional!.longitude
       }
     });
+  });
+
+  /**
+   * PATCH /api/scheduler/professionals/:id
+   * Atualiza telefone, endereço base ou dados cadastrais de um membro da equipe
+   */
+  app.patch<{
+    Params: { id: string };
+    Body: {
+      name?: string;
+      phone?: string;
+      baseAddress?: string;
+      profession?: string;
+      specialty?: string;
+      specialties?: string[];
+      councilNumber?: string;
+      crm?: string;
+      latitude?: number;
+      longitude?: number;
+    };
+  }>('/professionals/:id', async (request, reply) => {
+    try {
+      const { id } = request.params;
+      const {
+        name,
+        phone,
+        baseAddress,
+        profession,
+        specialty,
+        specialties,
+        councilNumber,
+        crm,
+        latitude,
+        longitude
+      } = request.body || {};
+
+      if (!id) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: 'ID do profissional é obrigatório.'
+        });
+      }
+
+      const prof = await prisma.professional.findFirst({
+        where: { OR: [{ id }, { userId: id }] },
+        include: { user: true }
+      });
+
+      const targetProfId = prof?.id || id;
+
+      if (prof) {
+        if (name && name.trim() && prof.userId) {
+          await prisma.user.update({
+            where: { id: prof.userId },
+            data: { name: name.trim() }
+          }).catch(() => null);
+        }
+
+        await prisma.professional.update({
+          where: { id: prof.id },
+          data: {
+            ...(specialty ? { specialty } : {}),
+            ...(councilNumber || crm ? { crm: councilNumber || crm } : {}),
+            ...(latitude !== undefined ? { latitude } : {}),
+            ...(longitude !== undefined ? { longitude } : {})
+          }
+        }).catch(() => null);
+      }
+
+      const savedMeta = await upsertProfessionalExtendedMeta(targetProfId, {
+        ...(phone !== undefined ? { phone: phone.trim() } : {}),
+        ...(baseAddress !== undefined ? { baseAddress: baseAddress.trim() } : {}),
+        ...(profession !== undefined ? { profession } : {}),
+        ...(Array.isArray(specialties) ? { specialties } : {})
+      });
+
+      return reply.status(200).send({
+        success: true,
+        professional: {
+          id: targetProfId,
+          name: name?.trim() || prof?.user?.name || '',
+          phone: savedMeta.phone || '',
+          baseAddress: savedMeta.baseAddress || '',
+          profession: savedMeta.profession || profession || 'Fisioterapia',
+          specialty: specialty || prof?.specialty || ''
+        }
+      });
+    } catch (err: any) {
+      return reply.status(500).send({
+        statusCode: 500,
+        error: 'Internal Server Error',
+        message: err.message || 'Falha ao atualizar dados do profissional.'
+      });
+    }
   });
 
   /**
@@ -480,23 +608,44 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
   /**
    * GET /api/scheduler/patients
-   * Lista pacientes cadastrados com coordenadas e equipe de cuidado
+   * Lista pacientes cadastrados com coordenadas, contatos familiares e equipe de cuidado
    */
   app.get('/patients', async (_request, reply) => {
-    const list = await prisma.patient.findMany({
-      include: {
-        careTeamMembers: {
-          where: { active: true },
-          select: { professionalId: true, role: true }
+    const [list, extMap] = await Promise.all([
+      prisma.patient.findMany({
+        include: {
+          careTeamMembers: {
+            where: { active: true },
+            select: { professionalId: true, role: true }
+          }
         }
-      }
+      }),
+      getPatientsExtendedMap()
+    ]);
+
+    const enrichedPatients = list.map((p) => {
+      const meta = extMap[p.id] || {};
+      return {
+        ...p,
+        ...meta,
+        id: p.id,
+        name: p.name,
+        cpf: p.cpf,
+        email: p.email,
+        phone: p.phone,
+        address: p.address,
+        latitude: p.latitude,
+        longitude: p.longitude,
+        careTeamMembers: p.careTeamMembers
+      };
     });
-    return reply.status(200).send({ success: true, patients: list });
+
+    return reply.status(200).send({ success: true, patients: enrichedPatients });
   });
 
   /**
    * POST /api/scheduler/patients
-   * Cadastra ou atualiza paciente no banco Prisma com coordenadas geodésicas e vincula ao Care Team
+   * Cadastra ou atualiza paciente no banco Prisma com coordenadas geodésicas, contatos familiares e vincula ao Care Team
    */
   app.post<{
     Body: {
@@ -510,6 +659,22 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       longitude?: number;
       professionalId?: string;
       careTeamProfessionalIds?: string[];
+      caregiver?: string;
+      caregiverPhone?: string;
+      motherName?: string;
+      motherPhone?: string;
+      fatherName?: string;
+      fatherPhone?: string;
+      familyContacts?: Array<{ id?: string; role: string; name: string; phone: string }>;
+      accessNotes?: string;
+      mobilityStatus?: string;
+      demands?: any[];
+      birthDate?: string;
+      gender?: string;
+      age?: number;
+      isChild?: boolean;
+      insurance?: string;
+      insuranceNumber?: string;
     };
   }>('/patients', async (request, reply) => {
     try {
@@ -523,7 +688,23 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         latitude,
         longitude,
         professionalId,
-        careTeamProfessionalIds
+        careTeamProfessionalIds,
+        caregiver,
+        caregiverPhone,
+        motherName,
+        motherPhone,
+        fatherName,
+        fatherPhone,
+        familyContacts,
+        accessNotes,
+        mobilityStatus,
+        demands,
+        birthDate,
+        gender,
+        age,
+        isChild,
+        insurance,
+        insuranceNumber
       } = request.body || {};
 
       if (!name || !name.trim()) {
@@ -603,9 +784,31 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
           }
         });
 
+        const savedMeta = await upsertPatientExtendedMeta(updatedPatient.id, {
+          caregiver,
+          caregiverPhone,
+          motherName,
+          motherPhone,
+          fatherName,
+          fatherPhone,
+          familyContacts,
+          accessNotes,
+          mobilityStatus,
+          demands,
+          birthDate,
+          gender,
+          age,
+          isChild,
+          insurance,
+          insuranceNumber
+        });
+
         return reply.status(200).send({
           success: true,
-          patient: updatedPatient
+          patient: {
+            ...savedMeta,
+            ...updatedPatient
+          }
         });
       }
 
@@ -637,9 +840,31 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         }
       });
 
+      const savedMeta = await upsertPatientExtendedMeta(newPatient.id, {
+        caregiver,
+        caregiverPhone,
+        motherName,
+        motherPhone,
+        fatherName,
+        fatherPhone,
+        familyContacts,
+        accessNotes,
+        mobilityStatus,
+        demands,
+        birthDate,
+        gender,
+        age,
+        isChild,
+        insurance,
+        insuranceNumber
+      });
+
       return reply.status(201).send({
         success: true,
-        patient: newPatient
+        patient: {
+          ...savedMeta,
+          ...newPatient
+        }
       });
     } catch (err: any) {
       return reply.status(500).send({

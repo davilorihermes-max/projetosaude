@@ -12,11 +12,13 @@ import {
   AlertCircle,
   Save,
   LogOut,
-  Sparkles
+  Sparkles,
+  Phone
 } from 'lucide-react';
 import AvatarUploader from './AvatarUploader';
 import Avatar from './Avatar';
 import { API_BASE_URL } from '../services/apiConfig';
+import { resolveAddressCoordinates, formatPhoneDisplay } from '../services/geocodingService';
 
 const COLOR_PRESETS = [
   { name: 'Âmbar', hex: '#d97706' },
@@ -27,8 +29,6 @@ const COLOR_PRESETS = [
   { name: 'Índigo', hex: '#4f46e5' },
   { name: 'Verde Floresta', hex: '#059669' }
 ];
-
-import { resolveAddressCoordinates } from '../services/geocodingService';
 
 export const CLINICAL_SPECIALTY_OPTIONS = [
   'Fisioterapia Motora',
@@ -46,6 +46,7 @@ export default function ProfileModal({
   onLogout
 }) {
   const [name, setName] = useState(currentUser?.name || currentDoctor?.name || '');
+  const [phone, setPhone] = useState(currentDoctor?.phone || currentUser?.professional?.phone || '');
 
   // Especialidades clínicas selecionadas (até 3)
   const [selectedSpecialties, setSelectedSpecialties] = useState(() => {
@@ -103,6 +104,7 @@ export default function ProfileModal({
 
     const doc = currentDoctor && currentDoctor.id !== 'all' ? currentDoctor : null;
     setName(currentUser?.name || doc?.name || '');
+    setPhone(doc?.phone || currentUser?.professional?.phone || '');
 
     const rawSpec = doc?.specialty || currentUser?.professional?.specialty || '';
     if (Array.isArray(doc?.specialties) && doc.specialties.length > 0) {
@@ -192,6 +194,8 @@ export default function ProfileModal({
         },
         body: JSON.stringify({
           name: name.trim(),
+          phone: phone.trim(),
+          baseAddress: baseAddress.trim(),
           specialty: selectedSpecialties.join(', '),
           councilNumber: formattedCouncil,
           crm: formattedCouncil,
@@ -215,12 +219,13 @@ export default function ProfileModal({
         id: profId,
         userId: cloudUser?.id || currentUser?.id,
         name: cloudUser?.name || name.trim(),
+        phone: cloudUser?.professional?.phone || phone.trim(),
         profession,
         specialty: cloudUser?.professional?.specialty || selectedSpecialties.join(', '),
         specialties: selectedSpecialties,
         councilNumber: cloudUser?.professional?.crm || councilNumber.trim() || 'Registro Ativo',
         crm: cloudUser?.professional?.crm || councilNumber.trim() || 'Registro Ativo',
-        baseAddress,
+        baseAddress: cloudUser?.professional?.baseAddress || baseAddress,
         baseCoordinates: {
           latitude: cloudUser?.professional?.latitude ?? baseCoordinates.latitude,
           longitude: cloudUser?.professional?.longitude ?? baseCoordinates.longitude
@@ -281,7 +286,7 @@ export default function ProfileModal({
             <div>
               <h2 className="modal-title">Meu Perfil Profissional</h2>
               <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                Dados cadastrais, registro no conselho e base de partida para escalas
+                Dados cadastrais, telefone do Care Team e base de partida para escalas
               </span>
             </div>
           </div>
@@ -326,7 +331,7 @@ export default function ProfileModal({
                   </span>
                 </div>
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                  {currentUser?.email || ''}
+                  {currentUser?.email || ''} {phone ? `• ${phone}` : ''}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.35rem', fontSize: '0.78rem', color: 'var(--text-body)' }}>
                   <ShieldCheck size={14} color="var(--success)" />
@@ -380,10 +385,10 @@ export default function ProfileModal({
             {/* Seção 1: Identificação */}
             <div style={{ marginBottom: '1.25rem' }}>
               <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: '0.75rem' }}>
-                1. Informações Cadastrais
+                1. Informações Cadastrais & Contato
               </span>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
-                <div className="form-group">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem', marginBottom: '0.75rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">Nome Completo</label>
                   <input
                     type="text"
@@ -393,7 +398,7 @@ export default function ProfileModal({
                     required
                   />
                 </div>
-                <div className="form-group">
+                <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">Área de Atuação</label>
                   <select
                     className="form-input"
@@ -409,6 +414,18 @@ export default function ProfileModal({
                     <option value="Medicina">Medicina</option>
                   </select>
                 </div>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <Phone size={13} color="var(--primary)" /> WhatsApp / Telefone Profissional (Exibido na Ficha dos Pacientes da Equipe)
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={phone}
+                  onChange={(e) => setPhone(formatPhoneDisplay(e.target.value))}
+                  placeholder="(27) 99999-0000"
+                />
               </div>
             </div>
 

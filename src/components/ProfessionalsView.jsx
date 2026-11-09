@@ -16,10 +16,17 @@ import {
   Check,
   Stethoscope,
   KeyRound,
-  ExternalLink
+  ExternalLink,
+  MessageCircle,
+  Edit3
 } from 'lucide-react';
 import './ProfessionalsView.css';
 import Avatar from './Avatar';
+import {
+  formatPhoneDisplay,
+  buildWhatsAppUrl,
+  buildTelUrl
+} from '../services/geocodingService';
 
 export default function ProfessionalsView({
   doctors = [],
@@ -27,6 +34,7 @@ export default function ProfessionalsView({
   onDeleteProfessional,
   onSelectDoctorForSchedule,
   onNavigateToPlanner,
+  onUpdateDoctorPhone,
   searchQuery = ''
 }) {
   const [search, setSearch] = useState(searchQuery || '');
@@ -38,6 +46,8 @@ export default function ProfessionalsView({
   const [selectedProfession, setSelectedProfession] = useState('all');
   const [copiedId, setCopiedId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [editingPhoneDocId, setEditingPhoneDocId] = useState(null);
+  const [tempPhoneInput, setTempPhoneInput] = useState('');
 
   // Filtra lista de profissionais
   const filteredDoctors = doctors
@@ -123,7 +133,7 @@ Profissional: ${doc.name}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
           <ShieldCheck size={22} color="var(--primary)" />
           <span style={{ fontSize: '0.85rem', color: 'var(--text-headline)' }}>
-            <strong>Perfil e Acesso Automático:</strong> Ao cadastrar um novo profissional na clínica, o sistema gera o login e a senha na hora para ele acessar as rotas no app.
+            <strong>Perfil, Telefone e Acesso Automático:</strong> Os telefones cadastrados aqui aparecem automaticamente na ficha de todos os pacientes atendidos pela profissional.
           </span>
         </div>
         {onNavigateToPlanner && (
@@ -232,6 +242,7 @@ Profissional: ${doc.name}
             const rawSpecs = Array.isArray(doc.specialties) && doc.specialties.length > 0
               ? doc.specialties
               : (doc.specialty ? doc.specialty.split(',').map((s) => s.trim()) : ['Atendimento Domiciliar']);
+            const isEditingPhone = editingPhoneDocId === doc.id;
 
             return (
               <div key={doc.id} className="professional-card">
@@ -268,7 +279,7 @@ Profissional: ${doc.name}
                   </div>
                 </div>
 
-                {/* Detalhes de Endereço & Login */}
+                {/* Detalhes de Endereço, Login e Telefone */}
                 <div className="professional-card-details">
                   <div className="detail-row">
                     <MapPin size={14} color="var(--primary)" style={{ flexShrink: 0 }} />
@@ -284,12 +295,123 @@ Profissional: ${doc.name}
                     </span>
                   </div>
 
-                  {doc.phone && (
-                    <div className="detail-row">
-                      <Phone size={14} color="var(--primary)" style={{ flexShrink: 0 }} />
-                      <span>{doc.phone}</span>
-                    </div>
-                  )}
+                  {/* Linha de Telefone / WhatsApp da Profissional com edição rápida */}
+                  <div className="detail-row" style={{ justifyContent: 'space-between' }}>
+                    {isEditingPhone ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', width: '100%' }}>
+                        <Phone size={14} color="var(--primary)" style={{ flexShrink: 0 }} />
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="(27) 99999-0000"
+                          value={tempPhoneInput}
+                          onChange={(e) => setTempPhoneInput(formatPhoneDisplay(e.target.value))}
+                          style={{ padding: '0.25rem 0.5rem', fontSize: '0.76rem', flex: 1 }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem' }}
+                          onClick={() => {
+                            if (onUpdateDoctorPhone) {
+                              onUpdateDoctorPhone(doc.id, tempPhoneInput.trim());
+                            }
+                            setEditingPhoneDocId(null);
+                          }}
+                        >
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ padding: '0.2rem 0.45rem', fontSize: '0.72rem' }}
+                          onClick={() => setEditingPhoneDocId(null)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ) : doc.phone ? (
+                      <>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', minWidth: 0 }}>
+                          <Phone size={14} color="var(--primary)" style={{ flexShrink: 0 }} />
+                          <a
+                            href={buildTelUrl(doc.phone)}
+                            style={{ color: 'var(--text-headline)', fontWeight: 700, textDecoration: 'none' }}
+                            title="Ligar para profissional"
+                          >
+                            {doc.phone}
+                          </a>
+                          <a
+                            href={buildWhatsAppUrl(doc.phone, `Olá ${doc.name}!`)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              fontSize: '0.68rem',
+                              padding: '1px 5px',
+                              borderRadius: '4px',
+                              background: '#ecfdf5',
+                              color: '#059669',
+                              border: '1px solid #a7f3d0',
+                              fontWeight: 700,
+                              textDecoration: 'none',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '2px'
+                            }}
+                            title="Abrir conversa no WhatsApp"
+                          >
+                            <MessageCircle size={10} /> Whats
+                          </a>
+                        </div>
+                        {onUpdateDoctorPhone && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPhoneDocId(doc.id);
+                              setTempPhoneInput(doc.phone || '');
+                            }}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: 'pointer',
+                              color: 'var(--text-muted)',
+                              padding: '2px'
+                            }}
+                            title="Editar telefone do profissional"
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-muted)', fontSize: '0.76rem' }}>
+                          <Phone size={14} color="var(--text-muted)" /> Sem telefone registrado
+                        </span>
+                        {onUpdateDoctorPhone && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPhoneDocId(doc.id);
+                              setTempPhoneInput('');
+                            }}
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '2px 7px',
+                              borderRadius: '5px',
+                              border: '1px dashed var(--primary)',
+                              background: 'var(--primary-subtle)',
+                              color: 'var(--primary)',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            + Cadastrar fone
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Ações do Card */}

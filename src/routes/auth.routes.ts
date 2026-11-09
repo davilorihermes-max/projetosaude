@@ -4,6 +4,10 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../lib/prisma.js';
 import { authenticate, authenticateOptional, requireRole } from '../middlewares/auth.js';
 import { RegisterSchema } from '../lib/validators.js';
+import {
+  getProfessionalsExtendedMap,
+  upsertProfessionalExtendedMeta
+} from '../lib/extendedMetadata.js';
 
 interface LoginBody {
   email?: string;
@@ -33,6 +37,8 @@ interface UpdateProfileBody {
   specialty?: string;
   councilNumber?: string;
   crm?: string;
+  phone?: string;
+  baseAddress?: string;
   latitude?: number;
   longitude?: number;
 }
@@ -255,22 +261,27 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
 
     const emailLower = (user.email || '').toLowerCase().trim();
+    const profMeta = user.professional?.id
+      ? (await getProfessionalsExtendedMap())[user.professional.id] || {}
+      : {};
     const enrichedUser = {
       ...user,
-      avatar: emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null
+      phone: profMeta.phone || '',
+      baseAddress: profMeta.baseAddress || '',
+      avatar: profMeta.avatar || (emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null)
     };
     return reply.send({ user: enrichedUser });
   });
 
   /**
    * PUT /api/auth/profile
-   * Rota protegida para atualizar dados do perfil (nome, especialidade, conselho, coordenadas)
+   * Rota protegida para atualizar dados do perfil (nome, especialidade, conselho, telefone, coordenadas)
    */
   app.put<{ Body: UpdateProfileBody }>(
     '/profile',
     { preHandler: [authenticateOptional] },
     async (request, reply) => {
-      const { name, specialty, councilNumber, crm, latitude, longitude, userId, professionalId } = request.body || {};
+      const { name, specialty, councilNumber, crm, phone, baseAddress, latitude, longitude, userId, professionalId } = request.body || {};
 
       let effectiveUserId = request.user?.userId || userId;
       if (!effectiveUserId && professionalId) {
@@ -354,10 +365,36 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         }
       });
 
+      if (!updatedUser) {
+        return reply.status(404).send({
+          statusCode: 404,
+          error: 'Not Found',
+          message: 'Usuário não encontrado após atualização.'
+        });
+      }
+
       const emailLower = (updatedUser.email || '').toLowerCase().trim();
+      let savedMeta: any = {};
+      if (updatedUser.professional?.id && (phone !== undefined || baseAddress !== undefined)) {
+        savedMeta = await upsertProfessionalExtendedMeta(updatedUser.professional.id, {
+          ...(phone !== undefined ? { phone: phone.trim() } : {}),
+          ...(baseAddress !== undefined ? { baseAddress: baseAddress.trim() } : {})
+        });
+      } else if (updatedUser.professional?.id) {
+        savedMeta = (await getProfessionalsExtendedMap())[updatedUser.professional.id] || {};
+      }
       const enrichedUser = {
         ...updatedUser,
-        avatar: emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null
+        phone: savedMeta.phone || '',
+        baseAddress: savedMeta.baseAddress || '',
+        professional: updatedUser.professional
+          ? {
+              ...updatedUser.professional,
+              phone: savedMeta.phone || '',
+              baseAddress: savedMeta.baseAddress || ''
+            }
+          : null,
+        avatar: savedMeta.avatar || (emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null)
       };
       return reply.status(200).send({
         message: 'Perfil atualizado com sucesso',

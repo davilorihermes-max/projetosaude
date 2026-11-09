@@ -5,20 +5,27 @@ import {
   Search,
   UserPlus,
   Phone,
-  Mail,
-  Calendar,
   CalendarPlus,
   ShieldCheck,
   UserCheck,
-  Stethoscope,
   Edit,
   MapPin,
   Trash2,
   Mic,
-  FileText
+  FileText,
+  Navigation,
+  MessageCircle,
+  ExternalLink
 } from 'lucide-react';
 import './PatientsView.css';
 import Avatar from './Avatar';
+import {
+  buildWazeNavigationUrl,
+  buildGoogleMapsUrl,
+  extractFamilyContacts,
+  resolveCareTeamContacts,
+  formatPhoneDisplay
+} from '../services/geocodingService';
 
 export default function PatientsView({
   patients = [],
@@ -32,14 +39,19 @@ export default function PatientsView({
   onOpenNewAppointment,
   onNavigateToPlanner,
   onDeletePatient,
+  onUpdateDoctorPhone,
   searchQuery = ''
 }) {
   const [search, setSearch] = useState(searchQuery || '');
+  const [editingTeamPhoneKey, setEditingTeamPhoneKey] = useState(null);
+  const [tempTeamPhone, setTempTeamPhone] = useState('');
+
   React.useEffect(() => {
     if (searchQuery !== undefined) {
       setSearch(searchQuery);
     }
   }, [searchQuery]);
+
   const [scope, setScope] = useState(activeDoctor && activeDoctor.id !== 'all' ? 'my' : 'all');
 
   // IDs de pacientes vinculados aos atendimentos ou Care Team do profissional ativo
@@ -70,7 +82,10 @@ export default function PatientsView({
       patient.name.toLowerCase().includes(term) ||
       (patient.cpf && patient.cpf.includes(term)) ||
       (patient.phone && patient.phone.includes(term)) ||
-      (patient.address && patient.address.toLowerCase().includes(term))
+      (patient.address && patient.address.toLowerCase().includes(term)) ||
+      (patient.caregiver && patient.caregiver.toLowerCase().includes(term)) ||
+      (patient.motherName && patient.motherName.toLowerCase().includes(term)) ||
+      (patient.fatherName && patient.fatherName.toLowerCase().includes(term))
     );
   });
 
@@ -81,7 +96,7 @@ export default function PatientsView({
       {/* Top Toolbar */}
       <div className="patients-toolbar">
         <div>
-          <h2 style={{ fontSize: '1.35rem', fontWeight: 800 }}>Gestão de Pacientes & Domicílios</h2>
+          <h2 style={{ fontSize: '1.35rem', fontWeight: 800 }}>Gestão de Pacientes & Fichas Domiciliares</h2>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             {scope === 'my' && activeDoctor && activeDoctor.id !== 'all' ? (
               <>
@@ -89,7 +104,7 @@ export default function PatientsView({
               </>
             ) : (
               <>
-                Total de <strong>{patients.length}</strong> pacientes ativos na base da clínica.
+                Total de <strong>{patients.length}</strong> pacientes ativos na base da clínica (endereço com Waze, familiares e telefones da equipe).
               </>
             )}
           </p>
@@ -101,7 +116,7 @@ export default function PatientsView({
             <input
               type="text"
               className="search-input"
-              placeholder="Buscar por nome, endereço ou fone..."
+              placeholder="Buscar por nome, endereço, familiar ou fone..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -139,7 +154,7 @@ export default function PatientsView({
         </div>
       </div>
 
-      {/* Banner de Demandas Terapêuticas & Escala */}
+      {/* Banner de Demandas Terapêuticas, Waze & Contatos da Equipe */}
       <div style={{
         background: 'var(--primary-subtle)',
         border: '1px solid var(--primary-border)',
@@ -155,7 +170,7 @@ export default function PatientsView({
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
           <ShieldCheck size={20} color="var(--primary)" />
           <span style={{ fontSize: '0.85rem', color: 'var(--text-headline)' }}>
-            <strong>Demandas Terapêuticas & Care Team:</strong> Cada paciente possui suas terapias cadastradas no perfil e uma equipe autorizada para atendimento domiciliar.
+            <strong>Ficha Completa:</strong> Clique no endereço do paciente para abrir direto o <strong>Waze</strong> no deslocamento, consulte o telefone dos familiares (Pai, Mãe, Cuidador) e de todos os membros da equipe.
           </span>
         </div>
         {onNavigateToPlanner && (
@@ -219,12 +234,15 @@ export default function PatientsView({
           </div>
         ) : (
           filteredPatients.map((patient) => {
-            // Nomes dos profissionais do Care Team deste paciente
-            const careTeamDocIds = patient.careTeamProfessionalIds ||
-              patient.careTeamMembers?.map((m) => m.professionalId || m) || [];
-            const careTeamDocNames = doctors
-              .filter((d) => careTeamDocIds.includes(d.id))
-              .map((d) => d.name);
+            // Contatos Familiares (Mãe, Pai, Familiar/Cuidador)
+            const familyContacts = extractFamilyContacts(patient);
+
+            // Equipe que atende este paciente (com telefone de cada membro)
+            const careTeamContacts = resolveCareTeamContacts(patient, doctors, appointments);
+
+            // Links de navegação Waze e Google Maps
+            const wazeUrl = buildWazeNavigationUrl(patient);
+            const mapsUrl = buildGoogleMapsUrl(patient);
 
             // Contagem de evoluções deste paciente
             const patientEvoCount = evolutions.filter((e) => e.patientId === patient.id).length;
@@ -239,12 +257,26 @@ export default function PatientsView({
                     className="patient-card-avatar"
                   />
                   <div className="patient-card-info" style={{ flex: 1 }}>
-                    <h4>{patient.name}</h4>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <h4 style={{ margin: 0 }}>{patient.name}</h4>
+                      {(patient.isChild || (patient.age && patient.age < 18)) && (
+                        <span style={{
+                          fontSize: '0.66rem',
+                          background: '#e0f2fe',
+                          color: '#0369a1',
+                          padding: '1px 6px',
+                          borderRadius: '10px',
+                          fontWeight: 700
+                        }}>
+                          Pediátrico
+                        </span>
+                      )}
+                    </div>
                     <p>
-                      {patient.age} anos • {patient.gender}
+                      {patient.age ? `${patient.age} anos` : 'Idade não informada'} • {patient.gender || 'Paciente'}
                     </p>
                     <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                      {patient.phone || 'Sem telefone informado'}
+                      {patient.phone || 'Sem telefone próprio informado'}
                     </span>
                   </div>
                   {onDeletePatient && (
@@ -261,50 +293,389 @@ export default function PatientsView({
                 </div>
 
                 <div className="patient-card-body">
-                  <div className="patient-metric-row">
-                    <span style={{ color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                      <MapPin size={13} /> Domicílio:
-                    </span>
+                  {/* 1. ENDEREÇO DO PACIENTE — CLICANDO ABRE O WAZE DIRETO */}
+                  <div
+                    style={{
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-light)',
+                      borderRadius: '8px',
+                      padding: '0.55rem 0.65rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.35rem'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <MapPin size={13} color="var(--primary)" /> Endereço (Clique para abrir o Waze):
+                      </span>
+                    </div>
 
                     <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${
-                        patient?.latitude && patient?.longitude
-                          ? `${patient.latitude},${patient.longitude}`
-                          : encodeURIComponent(patient.address || 'Vitória - ES')
-                      }`}
+                      href={wazeUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{
                         fontSize: '0.8rem',
-                        textAlign: 'right',
-                        maxWidth: '65%',
-                        color: 'var(--primary)',
+                        color: 'var(--text-headline)',
                         textDecoration: 'none',
-                        fontWeight: 600,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.25rem'
+                        fontWeight: 700,
+                        lineHeight: 1.35,
+                        display: 'block'
                       }}
-                      title="Abrir endereço no Google Maps"
+                      title="Clique no endereço para abrir o Waze e iniciar o deslocamento"
                     >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {patient.address || 'Vitória - ES'}
-                      </span>
-                      <span style={{ fontSize: '0.68rem', padding: '1px 4px', borderRadius: '4px', background: 'var(--primary-subtle)', fontWeight: 700 }}>
-                        Maps ↗
-                      </span>
+                      📍 {patient.address || 'Vitória - ES'}
                     </a>
+
+                    {patient.accessNotes && (
+                      <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                        Portaria/Acesso: {patient.accessNotes}
+                      </span>
+                    )}
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.15rem' }}>
+                      <a
+                        href={wazeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          flex: 1,
+                          background: '#0284c7',
+                          color: '#ffffff',
+                          fontSize: '0.74rem',
+                          fontWeight: 700,
+                          padding: '0.32rem 0.55rem',
+                          borderRadius: '6px',
+                          textDecoration: 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '0.3rem',
+                          boxShadow: '0 1px 3px rgba(2, 132, 199, 0.25)'
+                        }}
+                        title="Abrir rota direto no Waze para ajudar no deslocamento"
+                      >
+                        <Navigation size={12} /> 🚗 Ir com Waze
+                      </a>
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          background: 'var(--bg-card)',
+                          color: 'var(--primary)',
+                          border: '1px solid var(--primary-border)',
+                          fontSize: '0.73rem',
+                          fontWeight: 700,
+                          padding: '0.3rem 0.55rem',
+                          borderRadius: '6px',
+                          textDecoration: 'none',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '0.25rem'
+                        }}
+                        title="Abrir endereço no Google Maps"
+                      >
+                        Maps <ExternalLink size={11} />
+                      </a>
+                    </div>
                   </div>
 
-                  {patient.caregiver && (
-                    <div className="patient-metric-row">
-                      <span style={{ color: 'var(--text-muted)' }}>Cuidador(a):</span>
-                      <span style={{ fontSize: '0.78rem' }}>{patient.caregiver}</span>
+                  {/* 2. CONTATOS DO FAMILIAR DO PACIENTE (MÃE, PAI SE CRIANÇA, FAMILIAR/CUIDADOR) */}
+                  <div
+                    style={{
+                      marginTop: '0.55rem',
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-light)',
+                      borderRadius: '8px',
+                      padding: '0.55rem 0.65rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.35rem'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                        👨‍👩‍👧 Contato Familiar / Responsáveis:
+                      </span>
+                      {onEditPatient && (
+                        <button
+                          type="button"
+                          onClick={() => onEditPatient(patient)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: 'var(--primary)',
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            padding: 0
+                          }}
+                        >
+                          + {familyContacts.length > 0 ? 'Editar' : 'Adicionar'}
+                        </button>
+                      )}
                     </div>
-                  )}
 
-                  {/* Demandas Terapêuticas Cadastradas */}
-                  <div style={{ marginTop: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                    {familyContacts.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                        {familyContacts.map((fc) => (
+                          <div
+                            key={fc.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.35rem',
+                              background: 'var(--bg-card)',
+                              border: '1px solid var(--border-light)',
+                              borderRadius: '6px',
+                              padding: '0.35rem 0.5rem',
+                              fontSize: '0.75rem'
+                            }}
+                          >
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontWeight: 700, color: 'var(--text-headline)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                <span style={{ color: 'var(--primary)' }}>{fc.role}:</span> {fc.name}
+                              </div>
+                              {fc.phone ? (
+                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                                  📞 {fc.phone}
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                                  Telefone não informado
+                                </div>
+                              )}
+                            </div>
+
+                            {fc.phone && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
+                                {fc.whatsappUrl && (
+                                  <a
+                                    href={fc.whatsappUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{
+                                      background: '#ecfdf5',
+                                      color: '#047857',
+                                      border: '1px solid #a7f3d0',
+                                      borderRadius: '5px',
+                                      padding: '2px 6px',
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      textDecoration: 'none',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '2px'
+                                    }}
+                                    title={`Conversar no WhatsApp com ${fc.name} (${fc.phone})`}
+                                  >
+                                    <MessageCircle size={11} /> Whats
+                                  </a>
+                                )}
+                                {fc.telUrl && (
+                                  <a
+                                    href={fc.telUrl}
+                                    style={{
+                                      background: 'var(--primary-subtle)',
+                                      color: 'var(--primary)',
+                                      border: '1px solid var(--primary-border)',
+                                      borderRadius: '5px',
+                                      padding: '2px 5px',
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      textDecoration: 'none',
+                                      display: 'inline-flex',
+                                      alignItems: 'center'
+                                    }}
+                                    title={`Ligar para ${fc.name} (${fc.phone})`}
+                                  >
+                                    <Phone size={11} />
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span
+                        onClick={() => onEditPatient && onEditPatient(patient)}
+                        style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontStyle: 'italic', cursor: onEditPatient ? 'pointer' : 'default' }}
+                      >
+                        Nenhum familiar registrado (clique em Editar para registrar Pai, Mãe ou Cuidador).
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 3. TELEFONES DE TODOS OS MEMBROS DA EQUIPE QUE ATENDE ESTE PACIENTE */}
+                  <div
+                    style={{
+                      marginTop: '0.55rem',
+                      background: 'var(--bg-surface-hover)',
+                      border: '1px solid var(--border-light)',
+                      borderRadius: '8px',
+                      padding: '0.55rem 0.65rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.35rem'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                        🛡️ Equipe que Atende & Telefones ({careTeamContacts.length}):
+                      </span>
+                    </div>
+
+                    {careTeamContacts.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                        {careTeamContacts.map((member) => {
+                          const editKey = `${patient.id}-${member.id}`;
+                          const isEditingThisPhone = editingTeamPhoneKey === editKey;
+
+                          return (
+                            <div
+                              key={member.id}
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '0.25rem',
+                                background: 'var(--bg-card)',
+                                border: '1px solid var(--border-light)',
+                                borderRadius: '6px',
+                                padding: '0.38rem 0.5rem',
+                                fontSize: '0.74rem'
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontWeight: 700, color: 'var(--text-headline)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {member.name}
+                                  </div>
+                                  <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                                    {member.specialty}
+                                  </div>
+                                </div>
+
+                                {member.phone ? (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', flexShrink: 0 }}>
+                                    {member.whatsappUrl && (
+                                      <a
+                                        href={member.whatsappUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        style={{
+                                          background: '#ecfdf5',
+                                          color: '#047857',
+                                          border: '1px solid #a7f3d0',
+                                          borderRadius: '5px',
+                                          padding: '2px 6px',
+                                          fontSize: '0.68rem',
+                                          fontWeight: 700,
+                                          textDecoration: 'none',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '3px'
+                                        }}
+                                        title={`Abrir WhatsApp de ${member.name} (${member.phone})`}
+                                      >
+                                        <MessageCircle size={11} /> {member.phone}
+                                      </a>
+                                    )}
+                                    {member.telUrl && (
+                                      <a
+                                        href={member.telUrl}
+                                        style={{
+                                          background: 'var(--primary-subtle)',
+                                          color: 'var(--primary)',
+                                          border: '1px solid var(--primary-border)',
+                                          borderRadius: '5px',
+                                          padding: '2px 5px',
+                                          fontSize: '0.68rem',
+                                          fontWeight: 700,
+                                          textDecoration: 'none',
+                                          display: 'inline-flex',
+                                          alignItems: 'center'
+                                        }}
+                                        title={`Ligar para ${member.name} (${member.phone})`}
+                                      >
+                                        <Phone size={11} />
+                                      </a>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    style={{
+                                      background: 'var(--primary-subtle)',
+                                      color: 'var(--primary)',
+                                      border: '1px dashed var(--primary-border)',
+                                      borderRadius: '5px',
+                                      padding: '2px 6px',
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      cursor: 'pointer'
+                                    }}
+                                    onClick={() => {
+                                      setEditingTeamPhoneKey(editKey);
+                                      setTempTeamPhone('');
+                                    }}
+                                  >
+                                    + Cadastrar fone
+                                  </button>
+                                )}
+                              </div>
+
+                              {isEditingThisPhone && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginTop: '0.2rem' }}>
+                                  <input
+                                    type="text"
+                                    className="form-input"
+                                    style={{ padding: '0.2rem 0.45rem', fontSize: '0.73rem', height: '25px', flex: 1 }}
+                                    placeholder="(27) 99999-0000"
+                                    value={tempTeamPhone}
+                                    onChange={(e) => setTempTeamPhone(formatPhoneDisplay(e.target.value))}
+                                    autoFocus
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary"
+                                    style={{ padding: '0.18rem 0.45rem', fontSize: '0.68rem' }}
+                                    onClick={() => {
+                                      if (onUpdateDoctorPhone && tempTeamPhone.trim()) {
+                                        onUpdateDoctorPhone(member.id, tempTeamPhone.trim());
+                                      }
+                                      setEditingTeamPhoneKey(null);
+                                    }}
+                                  >
+                                    Salvar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    style={{ padding: '0.18rem 0.4rem', fontSize: '0.68rem' }}
+                                    onClick={() => setEditingTeamPhoneKey(null)}
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                        Nenhum profissional vinculado à equipe deste paciente ainda.
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 4. Demandas Terapêuticas Cadastradas */}
+                  <div style={{ marginTop: '0.55rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                     <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)' }}>
                       🩺 Demandas Terapêuticas ({patient.demands?.length || 0}):
                     </span>
@@ -336,16 +707,6 @@ export default function PatientsView({
                       </span>
                     )}
                   </div>
-
-                  {/* Equipe do Care Team */}
-                  {careTeamDocNames.length > 0 && (
-                    <div style={{ marginTop: '0.5rem', fontSize: '0.74rem', borderTop: '1px solid var(--border-light)', paddingTop: '0.4rem' }}>
-                      <span style={{ fontWeight: 700, color: 'var(--text-muted)' }}>🛡️ Care Team: </span>
-                      <span style={{ fontWeight: 600, color: 'var(--text-headline)' }}>
-                        {careTeamDocNames.join(', ')}
-                      </span>
-                    </div>
-                  )}
 
                   {/* Banner / Resumo do Prontuário e Evoluções Registradas */}
                   {patientEvoCount > 0 ? (
@@ -454,7 +815,7 @@ export default function PatientsView({
                       }}
                       onClick={() => onEditPatient(patient)}
                     >
-                      <Edit size={14} /> Editar Cadastro & Demandas
+                      <Edit size={14} /> Editar Ficha, Familiares & Equipe
                     </button>
                   )}
                   <button

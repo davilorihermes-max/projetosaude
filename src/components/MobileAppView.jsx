@@ -18,10 +18,20 @@ import {
   Monitor,
   Sparkles,
   Mic,
-  FileText
+  FileText,
+  Phone,
+  MessageCircle
 } from 'lucide-react';
 import Avatar from './Avatar';
 import './MobileAppView.css';
+import {
+  buildWazeNavigationUrl,
+  buildGoogleMapsUrl,
+  extractFamilyContacts,
+  resolveCareTeamContacts,
+  buildWhatsAppUrl,
+  buildTelUrl
+} from '../services/geocodingService';
 
 function timeToMinutes(timeStr) {
   if (!timeStr) return 0;
@@ -310,10 +320,21 @@ export default function MobileAppView({
                 (e.patientId === apt.patientId && e.date === apt.date)
             );
 
-            // Link Google Maps
-            const mapsUrl = patient?.latitude && patient?.longitude
-              ? `https://www.google.com/maps/search/?api=1&query=${patient.latitude},${patient.longitude}`
-              : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(patient?.address || apt.address || 'Vitória - ES')}`;
+            // Links Waze & Google Maps
+            const targetAddress = patient?.address || apt.address || 'Vitória - ES';
+            const wazeUrl = buildWazeNavigationUrl({
+              address: targetAddress,
+              latitude: patient?.latitude,
+              longitude: patient?.longitude
+            });
+            const mapsUrl = buildGoogleMapsUrl({
+              address: targetAddress,
+              latitude: patient?.latitude,
+              longitude: patient?.longitude
+            });
+
+            const familyContacts = extractFamilyContacts(patient);
+            const careTeamContacts = resolveCareTeamContacts(patient, doctors, appointments);
 
             return (
               <div key={apt.id} className="mob-item-container">
@@ -353,24 +374,129 @@ export default function MobileAppView({
                     </div>
                   </div>
 
-                  {/* Endereço com Clique Direto para Google Maps */}
-                  <a
-                    href={mapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mob-maps-link"
-                    title="Toque para navegar no Google Maps"
-                  >
-                    <div className="mob-maps-icon">
-                      <MapPin size={16} />
-                    </div>
-                    <span className="mob-maps-address">
-                      {patient?.address || apt.address || 'Endereço não cadastrado'}
-                    </span>
-                    <span className="mob-maps-badge">
+                  {/* Endereço com Clique Direto para o WAZE + Atalho Maps */}
+                  <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'stretch' }}>
+                    <a
+                      href={wazeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mob-maps-link"
+                      style={{ flex: 1 }}
+                      title="Toque no endereço para abrir o Waze"
+                    >
+                      <div className="mob-maps-icon" style={{ background: '#e0f2fe', color: '#0284c7' }}>
+                        <MapPin size={16} />
+                      </div>
+                      <span className="mob-maps-address">
+                        {patient?.address || apt.address || 'Endereço não cadastrado'}
+                      </span>
+                      <span className="mob-maps-badge" style={{ background: '#0ea5e9', color: '#ffffff' }}>
+                        🚗 Waze
+                      </span>
+                    </a>
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '0.2rem',
+                        padding: '0 0.65rem',
+                        borderRadius: '10px',
+                        border: '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
+                        color: 'var(--primary)',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        textDecoration: 'none',
+                        flexShrink: 0
+                      }}
+                      title="Abrir no Google Maps"
+                    >
                       <ExternalLink size={12} /> Maps
-                    </span>
-                  </a>
+                    </a>
+                  </div>
+
+                  {/* Contatos Rápidos: Familiar (Pai/Mãe/Responsável) e Equipe que Atende */}
+                  {(familyContacts.length > 0 || careTeamContacts.length > 0) && (
+                    <div
+                      style={{
+                        background: 'var(--bg-secondary)',
+                        borderRadius: '8px',
+                        padding: '0.5rem 0.65rem',
+                        border: '1px solid var(--border-color)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.35rem',
+                        fontSize: '0.74rem'
+                      }}
+                    >
+                      {familyContacts.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 700, color: '#0284c7' }}>👨‍👩‍👧 Familiar:</span>
+                          {familyContacts.map((fc, idx) => (
+                            <span
+                              key={`mob-fc-${idx}`}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.25rem',
+                                background: 'var(--bg-card)',
+                                padding: '2px 6px',
+                                borderRadius: '5px',
+                                border: '1px solid var(--border-color)'
+                              }}
+                            >
+                              <strong>{fc.role}:</strong> {fc.name}
+                              {fc.phone && (
+                                <a
+                                  href={buildWhatsAppUrl(fc.phone)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{ color: '#059669', fontWeight: 700, textDecoration: 'none', marginLeft: '2px' }}
+                                >
+                                  {fc.phone}
+                                </a>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {careTeamContacts.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 700, color: '#047857' }}>🛡️ Equipe:</span>
+                          {careTeamContacts.map((tm) => (
+                            <span
+                              key={`mob-tm-${tm.id}`}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '0.25rem',
+                                background: 'var(--bg-card)',
+                                padding: '2px 6px',
+                                borderRadius: '5px',
+                                border: '1px solid var(--border-color)'
+                              }}
+                            >
+                              <span>{tm.name}</span>
+                              {tm.phone && (
+                                <a
+                                  href={tm.whatsappUrl || buildTelUrl(tm.phone)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{ color: '#059669', fontWeight: 700, textDecoration: 'none' }}
+                                >
+                                  ({tm.phone})
+                                </a>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Ações de Check-in Simplificado e Evolução por Voz */}
                   <div className="mob-actions-row" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', width: '100%' }}>

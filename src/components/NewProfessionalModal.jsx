@@ -220,7 +220,10 @@ export default function NewProfessionalModal({
           password: effectivePass,
           profession,
           specialty: specialties.join(', ') || 'Fisioterapia Motora',
+          specialties,
           councilNumber: councilNumber.trim() || undefined,
+          phone: phone.trim() || undefined,
+          baseAddress: baseAddress.trim() || 'Praia do Canto, Vitória - ES',
           latitude: baseCoordinates.latitude,
           longitude: baseCoordinates.longitude
         })
@@ -253,14 +256,14 @@ export default function NewProfessionalModal({
         userId: returnedDoc.userId,
         name: returnedDoc.name,
         email: returnedDoc.email,
-        profession,
+        profession: returnedDoc.profession || profession,
         specialty: returnedDoc.specialty,
-        specialties,
+        specialties: returnedDoc.specialties || specialties,
         councilNumber: returnedDoc.crm,
         crm: returnedDoc.crm,
-        phone,
+        phone: returnedDoc.phone || phone.trim(),
         color: '#0d9488',
-        baseAddress,
+        baseAddress: returnedDoc.baseAddress || baseAddress,
         baseCoordinates: {
           latitude: returnedDoc.latitude ?? baseCoordinates.latitude,
           longitude: returnedDoc.longitude ?? baseCoordinates.longitude
@@ -570,7 +573,7 @@ Guarde estas informações para entrar no sistema. Bom trabalho!`;
                 </div>
 
                 <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">WhatsApp / Telefone (Opcional)</label>
+                  <label className="form-label">WhatsApp / Telefone (Exibido na Ficha do Paciente)</label>
                   <input
                     type="text"
                     className="form-input"

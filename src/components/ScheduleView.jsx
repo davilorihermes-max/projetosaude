@@ -18,6 +18,12 @@ import {
 } from 'lucide-react';
 import './ScheduleView.css';
 import Avatar from './Avatar';
+import {
+  buildWazeNavigationUrl,
+  buildGoogleMapsUrl,
+  extractFamilyContacts,
+  buildWhatsAppUrl
+} from '../services/geocodingService';
 
 function timeToMinutes(timeStr) {
   if (!timeStr) return 0;
@@ -490,6 +496,17 @@ export default function ScheduleView({
                     const transitMin = Number(transitApt.transitTimeMinutes) || 0;
                     const departureMin = Math.max(0, timeToMinutes(transitApt.time) - transitMin);
                     const departureTimeStr = minutesToTime(departureMin);
+                    const transitAddr = patient?.address || transitApt.address || 'Vitória - ES';
+                    const transitWazeUrl = buildWazeNavigationUrl({
+                      address: transitAddr,
+                      latitude: patient?.latitude,
+                      longitude: patient?.longitude
+                    });
+                    const transitMapsUrl = buildGoogleMapsUrl({
+                      address: transitAddr,
+                      latitude: patient?.latitude,
+                      longitude: patient?.longitude
+                    });
 
                     return (
                       <div
@@ -560,9 +577,34 @@ export default function ScheduleView({
                             >
                               <span>Profissional: <strong>{doctor?.name}</strong></span>
                               <span>• Especialidade: {transitApt.therapyType || transitApt.type}</span>
-                              <span style={{ color: '#d97706', fontWeight: 600 }}>
-                                📍 Destino: {patient?.address || transitApt.address}
-                              </span>
+                              <a
+                                href={transitWazeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  color: '#d97706',
+                                  fontWeight: 700,
+                                  textDecoration: 'underline',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.35rem'
+                                }}
+                                title="Clique no destino para iniciar navegação no Waze"
+                              >
+                                📍 Destino: {transitAddr}
+                                <span style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '4px', background: '#0ea5e9', color: '#fff', textDecoration: 'none' }}>
+                                  🚗 Waze
+                                </span>
+                              </a>
+                              <a
+                                href={transitMapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ fontSize: '0.7rem', color: 'var(--primary)', fontWeight: 700, textDecoration: 'none' }}
+                                title="Abrir destino no Google Maps"
+                              >
+                                Maps ↗
+                              </a>
                               {transitApt.transitKmFromPrevious ? (
                                 <span style={{ fontWeight: 600 }}>
                                   • Distância: {transitApt.transitKmFromPrevious.toFixed(1)} km
@@ -676,7 +718,7 @@ export default function ScheduleView({
             );
           }
 
-          // Caso 3: Agendamento(s) iniciando neste horário
+          // Caso 4: Agendamento(s) iniciando neste horário
           return (
             <div key={slot} className="slot-row">
               <span className="slot-time-col">{slot}</span>
@@ -685,6 +727,18 @@ export default function ScheduleView({
                   const patient = patients.find((p) => p.id === aptInSlot.patientId);
                   const doctor = doctors.find((d) => d.id === aptInSlot.doctorId);
                   const endTime = getEndTime(aptInSlot.time, aptInSlot.durationMinutes);
+                  const aptAddr = patient?.address || aptInSlot.address || 'Vitória - ES';
+                  const wazeUrl = buildWazeNavigationUrl({
+                    address: aptAddr,
+                    latitude: patient?.latitude,
+                    longitude: patient?.longitude
+                  });
+                  const mapsUrl = buildGoogleMapsUrl({
+                    address: aptAddr,
+                    latitude: patient?.latitude,
+                    longitude: patient?.longitude
+                  });
+                  const familyContacts = extractFamilyContacts(patient);
 
                   return (
                     <div
@@ -774,15 +828,11 @@ export default function ScheduleView({
                               </span>
                             ) : null}
                           </div>
-                          <div style={{ display: 'flex', gap: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.2rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <div style={{ display: 'flex', gap: '0.6rem', fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.2rem', flexWrap: 'wrap', alignItems: 'center' }}>
                             <span>{aptInSlot.therapyType || aptInSlot.type}</span>
                             <span>• Profissional: <strong>{doctor?.name}</strong> {doctor?.profession ? `(${doctor.profession})` : ''}</span>
                             <a
-                              href={`https://www.google.com/maps/search/?api=1&query=${
-                                patient?.latitude && patient?.longitude
-                                  ? `${patient.latitude},${patient.longitude}`
-                                  : encodeURIComponent(patient?.address || aptInSlot.address || 'Vitória - ES')
-                              }`}
+                              href={wazeUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               style={{
@@ -791,16 +841,50 @@ export default function ScheduleView({
                                 textDecoration: 'none',
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: '0.25rem',
+                                gap: '0.3rem',
                                 background: 'rgba(13, 148, 136, 0.08)',
                                 padding: '0.15rem 0.45rem',
                                 borderRadius: '4px'
                               }}
-                              title="Toque para abrir no Google Maps"
+                              title="Clique no endereço para abrir a rota no Waze"
                             >
-                              📍 {patient?.address || aptInSlot.address}
-                              <span style={{ fontSize: '0.7rem', opacity: 0.8 }}>↗ Maps</span>
+                              📍 <span style={{ textDecoration: 'underline' }}>{aptAddr}</span>
+                              <span style={{ fontSize: '0.68rem', padding: '1px 5px', borderRadius: '4px', background: '#0ea5e9', color: '#fff' }}>
+                                🚗 Waze
+                              </span>
                             </a>
+                            <a
+                              href={mapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                fontSize: '0.72rem',
+                                color: 'var(--primary)',
+                                fontWeight: 700,
+                                textDecoration: 'none',
+                                padding: '0.1rem 0.4rem',
+                                borderRadius: '4px',
+                                background: 'var(--bg-secondary)'
+                              }}
+                              title="Abrir também no Google Maps"
+                            >
+                              Maps ↗
+                            </a>
+                            {familyContacts.length > 0 && (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                                • {familyContacts[0].role}: <strong>{familyContacts[0].name}</strong>
+                                {familyContacts[0].phone && (
+                                  <a
+                                    href={buildWhatsAppUrl(familyContacts[0].phone)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ color: '#059669', fontWeight: 700, textDecoration: 'none' }}
+                                  >
+                                    ({familyContacts[0].phone})
+                                  </a>
+                                )}
+                              </span>
+                            )}
                             {aptInSlot.transitTimeMinutes !== undefined && (
                               <span style={{ color: '#2563eb', fontWeight: 600 }}>
                                 • Tempo de Deslocamento: {aptInSlot.transitTimeMinutes} min
@@ -879,8 +963,6 @@ export default function ScheduleView({
                             <CheckCircle2 size={13} color="#059669" /> Sessão Concluída
                           </span>
                         )}
-
-                          
 
                         <button
                           className="btn btn-outline-primary"

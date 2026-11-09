@@ -345,13 +345,15 @@ export default function App() {
                   userId: p.userId,
                   name: p.user?.name || 'Profissional',
                   email: p.user?.email || '',
+                  phone: p.phone || '',
                   profession: profName,
                   specialty: p.specialty || 'Atendimento Multidisciplinar',
+                  specialties: Array.isArray(p.specialties) ? p.specialties : undefined,
                   councilNumber: p.crm || 'Registro Ativo',
                   crm: p.crm || 'Registro Ativo',
                   avatar: p.user?.avatar || defaultAvatar,
                   color: '#0d9488',
-                  baseAddress: 'Praia do Canto, Vitória - ES',
+                  baseAddress: p.baseAddress || 'Praia do Canto, Vitória - ES',
                   baseCoordinates: {
                     latitude: p.latitude ?? -20.301200,
                     longitude: p.longitude ?? -40.292500
@@ -373,9 +375,14 @@ export default function App() {
             setDoctors((prev) => {
               const prevMap = new Map(prev.map((d) => [d.id, d]));
               const mergedDocs = uniqueDocs.map((doc) => {
-                const old = prevMap.get(doc.id) || prev.find((d) => d.email && d.email.toLowerCase() === doc.email?.toLowerCase());
+                const old =
+                  prevMap.get(doc.id) ||
+                  prev.find((d) => d.email && d.email.toLowerCase() === doc.email?.toLowerCase()) ||
+                  prev.find((d) => d.name && d.name.toLowerCase() === doc.name?.toLowerCase());
                 return {
                   ...doc,
+                  phone: doc.phone || old?.phone || '',
+                  baseAddress: doc.baseAddress || old?.baseAddress || 'Praia do Canto, Vitória - ES',
                   avatar: doc.avatar || old?.avatar || null,
                   color: old?.color || doc.color
                 };
@@ -424,17 +431,33 @@ export default function App() {
                 const cleanPhone = p.phone && p.phone !== '(11) 98765-4321' ? p.phone : existing.phone && existing.phone !== '(11) 98765-4321' ? existing.phone : '';
                 const cleanInsurance = existing.insurance && existing.insurance !== 'Unimed Pleno' ? existing.insurance : '';
                 const cleanInsuranceNumber = existing.insuranceNumber && existing.insuranceNumber !== 'PLEN-001' ? existing.insuranceNumber : '';
-                const cleanCaregiver = existing.caregiver && existing.caregiver !== 'Cuidador(a) cadastrado' ? existing.caregiver : '';
-                const cleanAccessNotes = existing.accessNotes && existing.accessNotes !== 'Residência autorizada para atendimento domiciliar' ? existing.accessNotes : '';
-                const cleanMobility = existing.mobilityStatus && existing.mobilityStatus !== 'Deambula sem auxílio' ? existing.mobilityStatus : '';
+                const cleanCaregiver =
+                  p.caregiver && p.caregiver !== 'Cuidador(a) cadastrado'
+                    ? p.caregiver
+                    : existing.caregiver && existing.caregiver !== 'Cuidador(a) cadastrado'
+                    ? existing.caregiver
+                    : '';
+                const cleanAccessNotes =
+                  p.accessNotes && p.accessNotes !== 'Residência autorizada para atendimento domiciliar'
+                    ? p.accessNotes
+                    : existing.accessNotes && existing.accessNotes !== 'Residência autorizada para atendimento domiciliar'
+                    ? existing.accessNotes
+                    : '';
+                const cleanMobility =
+                  p.mobilityStatus && p.mobilityStatus !== 'Deambula sem auxílio'
+                    ? p.mobilityStatus
+                    : existing.mobilityStatus && existing.mobilityStatus !== 'Deambula sem auxílio'
+                    ? existing.mobilityStatus
+                    : '';
 
                 return {
                   id: p.id,
                   name: p.name,
                   cpf: p.cpf || existing.cpf || '',
-                  birthDate: existing.birthDate && existing.birthDate !== '1990-01-01' ? existing.birthDate : '',
-                  age: existing.age && existing.age !== 45 ? existing.age : null,
-                  gender: existing.gender || '',
+                  birthDate: p.birthDate || (existing.birthDate && existing.birthDate !== '1990-01-01' ? existing.birthDate : ''),
+                  age: p.age ?? (existing.age && existing.age !== 45 ? existing.age : null),
+                  isChild: p.isChild ?? existing.isChild ?? false,
+                  gender: p.gender || existing.gender || '',
                   phone: cleanPhone,
                   email: p.email || existing.email || '',
                   insurance: cleanInsurance,
@@ -442,11 +465,23 @@ export default function App() {
                   address: p.address || existing.address || '',
                   latitude: p.latitude ?? existing.latitude,
                   longitude: p.longitude ?? existing.longitude,
+                  motherName: p.motherName || existing.motherName || '',
+                  motherPhone: p.motherPhone || existing.motherPhone || '',
+                  fatherName: p.fatherName || existing.fatherName || '',
+                  fatherPhone: p.fatherPhone || existing.fatherPhone || '',
                   caregiver: cleanCaregiver,
+                  caregiverPhone: p.caregiverPhone || existing.caregiverPhone || '',
+                  familyContacts:
+                    Array.isArray(p.familyContacts) && p.familyContacts.length > 0
+                      ? p.familyContacts
+                      : existing.familyContacts || [],
                   accessNotes: cleanAccessNotes,
                   mobilityStatus: cleanMobility,
                   avatar: null,
-                  demands: existing.demands || [],
+                  demands:
+                    Array.isArray(p.demands) && p.demands.length > 0
+                      ? p.demands
+                      : existing.demands || [],
                   careTeamProfessionalIds:
                     existing.careTeamProfessionalIds ||
                     (Array.isArray(p.careTeamMembers) ? p.careTeamMembers.map((m) => m.professionalId) : []),
@@ -626,6 +661,31 @@ export default function App() {
       },
       ...prev
     ]);
+  };
+
+  const handleUpdateDoctorPhone = async (docId, newPhone) => {
+    if (!docId) return;
+    setDoctors((prev) => {
+      const updated = prev.map((d) => (d.id === docId ? { ...d, phone: newPhone } : d));
+      localStorage.setItem('omnihome_doctors_v3', JSON.stringify(updated));
+      return updated;
+    });
+
+    try {
+      const token = localStorage.getItem('omnihome_jwt');
+      await fetch(`${API_BASE_URL}/api/scheduler/professionals/${docId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          phone: newPhone
+        })
+      });
+    } catch (err) {
+      console.warn('Atualização de telefone do profissional em nuvem em contingência:', err);
+    }
   };
 
   const handleDeleteProfessional = async (docId) => {
@@ -894,6 +954,8 @@ export default function App() {
         body: JSON.stringify({
           name: newDoctor.name,
           email: generatedEmail,
+          phone: newDoctor.phone,
+          baseAddress: newDoctor.baseAddress || 'Praia do Canto, Vitória - ES',
           profession: newDoctor.profession || 'Fisioterapia',
           specialty: newDoctor.specialty,
           councilNumber: newDoctor.councilNumber || newDoctor.crm || 'Registro Ativo',
@@ -929,7 +991,7 @@ export default function App() {
     });
     setActivePatientId(savedPatient.id);
 
-    // Persiste no backend em nuvem
+    // Persiste no backend em nuvem com todos os dados de familiares e equipe
     try {
       const token = localStorage.getItem('omnihome_jwt');
       const res = await fetch(`${API_BASE_URL}/api/scheduler/patients`, {
@@ -947,6 +1009,20 @@ export default function App() {
           address: savedPatient.address,
           latitude: savedPatient.latitude,
           longitude: savedPatient.longitude,
+          birthDate: savedPatient.birthDate,
+          age: savedPatient.age,
+          isChild: savedPatient.isChild,
+          gender: savedPatient.gender,
+          motherName: savedPatient.motherName,
+          motherPhone: savedPatient.motherPhone,
+          fatherName: savedPatient.fatherName,
+          fatherPhone: savedPatient.fatherPhone,
+          caregiver: savedPatient.caregiver,
+          caregiverPhone: savedPatient.caregiverPhone,
+          familyContacts: savedPatient.familyContacts,
+          accessNotes: savedPatient.accessNotes,
+          mobilityStatus: savedPatient.mobilityStatus,
+          demands: savedPatient.demands,
           professionalId: selectedDoctorId !== 'all' ? selectedDoctorId : undefined,
           careTeamProfessionalIds: savedPatient.careTeamProfessionalIds
         })
@@ -1076,192 +1152,193 @@ export default function App() {
             setDarkMode={setDarkMode}
             waitingCount={waitingCount}
             doctor={currentUserDoctor || activeDoctor}
-        currentUser={currentUser}
-        onOpenLoginModal={() => {
-          setLoginModalTab('login');
-          setIsLoginModalOpen(true);
-        }}
-        onOpenProfileModal={() => setIsProfileModalOpen(true)}
-      />
+            currentUser={currentUser}
+            onOpenLoginModal={() => {
+              setLoginModalTab('login');
+              setIsLoginModalOpen(true);
+            }}
+            onOpenProfileModal={() => setIsProfileModalOpen(true)}
+          />
 
-      {/* Main Content Area */}
-      <main className="main-content">
-        <Header
-          searchQuery={searchQuery}
-          setSearchQuery={setSearchQuery}
-          selectedDoctorId={selectedDoctorId}
-          setSelectedDoctorId={setSelectedDoctorId}
-          doctors={doctors}
-          currentUser={currentUser}
-          onOpenLoginModal={() => {
-            setLoginModalTab('login');
-            setIsLoginModalOpen(true);
-          }}
-          onOpenProfileModal={() => setIsProfileModalOpen(true)}
-          onOpenNewProfessional={handleOpenNewProfessional}
-          onOpenNewAppointment={() => handleOpenNewAppointment(null, '09:00', todayStr, 45, activeDoctor?.id)}
-          onOpenNewPatient={() => setIsPatientModalOpen(true)}
-          onOpenNotifications={() => setIsNotificationsOpen(true)}
-          unreadCount={notifications.length}
-        />
-
-        <div className="content-body">
-          {activeTab === 'dashboard' && (
-            <Dashboard
-              appointments={appointments}
-              patients={patients}
+          {/* Main Content Area */}
+          <main className="main-content">
+            <Header
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              selectedDoctorId={selectedDoctorId}
+              setSelectedDoctorId={setSelectedDoctorId}
               doctors={doctors}
-              onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
-              onOpenPatientRecord={handleOpenPatientRecord}
+              currentUser={currentUser}
+              onOpenLoginModal={() => {
+                setLoginModalTab('login');
+                setIsLoginModalOpen(true);
+              }}
+              onOpenProfileModal={() => setIsProfileModalOpen(true)}
+              onOpenNewProfessional={handleOpenNewProfessional}
               onOpenNewAppointment={() => handleOpenNewAppointment(null, '09:00', todayStr, 45, activeDoctor?.id)}
               onOpenNewPatient={() => setIsPatientModalOpen(true)}
-              activeDoctor={activeDoctor}
-              searchQuery={searchQuery}
-              evolutions={evolutions}
-              onOpenVoiceEvolution={handleOpenVoiceEvolution}
+              onOpenNotifications={() => setIsNotificationsOpen(true)}
+              unreadCount={notifications.length}
             />
-          )}
 
-          {activeTab === 'schedule' && (
-            <ScheduleView
-              appointments={appointments}
-              patients={patients}
-              doctors={doctors}
-              onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
-              onOpenPatientRecord={handleOpenPatientRecord}
-              onOpenNewAppointment={handleOpenNewAppointment}
-              selectedDoctorId={selectedDoctorId}
-              setSelectedDoctorId={setSelectedDoctorId}
-              initialSelectedDate={scheduleActiveDate}
-              onLoadPlannedScale={handleLoadOrSyncPlannedScale}
-              searchQuery={searchQuery}
-              evolutions={evolutions}
-              onOpenVoiceEvolution={handleOpenVoiceEvolution}
-            />
-          )}
+            <div className="content-body">
+              {activeTab === 'dashboard' && (
+                <Dashboard
+                  appointments={appointments}
+                  patients={patients}
+                  doctors={doctors}
+                  onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
+                  onOpenPatientRecord={handleOpenPatientRecord}
+                  onOpenNewAppointment={() => handleOpenNewAppointment(null, '09:00', todayStr, 45, activeDoctor?.id)}
+                  onOpenNewPatient={() => setIsPatientModalOpen(true)}
+                  activeDoctor={activeDoctor}
+                  searchQuery={searchQuery}
+                  evolutions={evolutions}
+                  onOpenVoiceEvolution={handleOpenVoiceEvolution}
+                />
+              )}
 
-          {activeTab === 'monthly-planner' && (
-            <MonthlyScalePlannerView
-              patients={patients}
-              doctors={doctors}
-              onCommitScaleToAppointments={async (newAppointments, scaleResult) => {
-                // 1. Atualização imediata do estado local da UI
-                setAppointments((prev) => {
-                  const nonPlanApts = prev.filter((a) => !a.id.startsWith('apt-plan-'));
-                  const merged = [...newAppointments, ...nonPlanApts];
-                  localStorage.setItem('omnihome_appointments_v3', JSON.stringify(merged));
-                  return merged;
-                });
-                if (newAppointments.length > 0 && newAppointments[0].date) {
-                  setScheduleActiveDate(newAppointments[0].date);
-                }
-                setActiveTab('schedule');
+              {activeTab === 'schedule' && (
+                <ScheduleView
+                  appointments={appointments}
+                  patients={patients}
+                  doctors={doctors}
+                  onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
+                  onOpenPatientRecord={handleOpenPatientRecord}
+                  onOpenNewAppointment={handleOpenNewAppointment}
+                  selectedDoctorId={selectedDoctorId}
+                  setSelectedDoctorId={setSelectedDoctorId}
+                  initialSelectedDate={scheduleActiveDate}
+                  onLoadPlannedScale={handleLoadOrSyncPlannedScale}
+                  searchQuery={searchQuery}
+                  evolutions={evolutions}
+                  onOpenVoiceEvolution={handleOpenVoiceEvolution}
+                />
+              )}
 
-                // 2. Persistência atômica no banco de dados em nuvem PostgreSQL
-                if (scaleResult && Array.isArray(scaleResult.plannedSessions) && scaleResult.plannedSessions.length > 0) {
-                  try {
-                    const token = localStorage.getItem('omnihome_jwt');
-                    const res = await fetch(`${API_BASE_URL}/api/scheduler/monthly-plan/commit`, {
-                      method: 'POST',
-                      headers: {
-                        'Content-Type': 'application/json',
-                        ...(token ? { Authorization: `Bearer ${token}` } : {})
-                      },
-                      body: JSON.stringify({
-                        sessions: scaleResult.plannedSessions
-                      })
+              {activeTab === 'monthly-planner' && (
+                <MonthlyScalePlannerView
+                  patients={patients}
+                  doctors={doctors}
+                  onCommitScaleToAppointments={async (newAppointments, scaleResult) => {
+                    // 1. Atualização imediata do estado local da UI
+                    setAppointments((prev) => {
+                      const nonPlanApts = prev.filter((a) => !a.id.startsWith('apt-plan-'));
+                      const merged = [...newAppointments, ...nonPlanApts];
+                      localStorage.setItem('omnihome_appointments_v3', JSON.stringify(merged));
+                      return merged;
                     });
-
-                    if (res.ok) {
-                      const data = await res.json().catch(() => ({}));
-                      setNotifications((prev) => [
-                        {
-                          id: `notif-${Date.now()}`,
-                          type: 'success',
-                          title: 'Escala Mensal Sincronizada na Nuvem',
-                          description: `${data.committedCount || scaleResult.plannedSessions.length} sessões gravadas com sucesso no PostgreSQL.`,
-                          time: 'Agora'
-                        },
-                        ...prev
-                      ]);
+                    if (newAppointments.length > 0 && newAppointments[0].date) {
+                      setScheduleActiveDate(newAppointments[0].date);
                     }
-                  } catch (commitErr) {
-                    console.warn('Persistência da escala mensal em nuvem em contingência:', commitErr);
-                  }
-                }
-              }}
-              onRegisterDoctorWithoutAccount={handleRegisterDoctorWithoutAccount}
-              onNavigateToPatientsView={() => setActiveTab('patients')}
-              onUpdatePatient={handleSavePatient}
-            />
-          )}
+                    setActiveTab('schedule');
 
-          {activeTab === 'patients' && (
-            <PatientsView
-              patients={patients}
-              appointments={appointments}
-              activeDoctor={activeDoctor}
-              searchQuery={searchQuery}
-              doctors={doctors}
-              onOpenPatientRecord={handleOpenPatientRecord}
-              evolutions={evolutions}
-              onOpenVoiceEvolution={handleOpenVoiceEvolution}
-              onOpenNewPatient={() => {
-                setEditingPatient(null);
-                setIsPatientModalOpen(true);
-              }}
-              onEditPatient={(pat) => {
-                setEditingPatient(pat);
-                setIsPatientModalOpen(true);
-              }}
-              onOpenNewAppointment={(patId) => handleOpenNewAppointment(patId, '09:00', todayStr, 45, activeDoctor?.id)}
-              onNavigateToPlanner={() => setActiveTab('monthly-planner')}
-              searchQuery={searchQuery}
-              onDeletePatient={handleDeletePatient}
-            />
-          )}
+                    // 2. Persistência atômica no banco de dados em nuvem PostgreSQL
+                    if (scaleResult && Array.isArray(scaleResult.plannedSessions) && scaleResult.plannedSessions.length > 0) {
+                      try {
+                        const token = localStorage.getItem('omnihome_jwt');
+                        const res = await fetch(`${API_BASE_URL}/api/scheduler/monthly-plan/commit`, {
+                          method: 'POST',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            ...(token ? { Authorization: `Bearer ${token}` } : {})
+                          },
+                          body: JSON.stringify({
+                            sessions: scaleResult.plannedSessions
+                          })
+                        });
 
-          {activeTab === 'professionals' && (
-            <ProfessionalsView
-              doctors={doctors}
-              onOpenNewProfessional={handleOpenNewProfessional}
-              onDeleteProfessional={handleDeleteProfessional}
-              onSelectDoctorForSchedule={(docId) => {
-                setSelectedDoctorId(docId);
-                setActiveTab('schedule');
-              }}
-              onNavigateToPlanner={() => setActiveTab('monthly-planner')}
-              searchQuery={searchQuery}
-            />
-          )}
+                        if (res.ok) {
+                          const data = await res.json().catch(() => ({}));
+                          setNotifications((prev) => [
+                            {
+                              id: `notif-${Date.now()}`,
+                              type: 'success',
+                              title: 'Escala Mensal Sincronizada na Nuvem',
+                              description: `${data.committedCount || scaleResult.plannedSessions.length} sessões gravadas com sucesso no PostgreSQL.`,
+                              time: 'Agora'
+                            },
+                            ...prev
+                          ]);
+                        }
+                      } catch (commitErr) {
+                        console.warn('Persistência da escala mensal em nuvem em contingência:', commitErr);
+                      }
+                    }
+                  }}
+                  onRegisterDoctorWithoutAccount={handleRegisterDoctorWithoutAccount}
+                  onNavigateToPatientsView={() => setActiveTab('patients')}
+                  onUpdatePatient={handleSavePatient}
+                />
+              )}
 
-          {activeTab === 'financial' && (
-            <MonthlyFinancialSettlementView
-              doctors={doctors}
-              patients={patients}
-              appointments={appointments}
-              currentUser={currentUser}
-              selectedDoctorId={selectedDoctorId}
-              setSelectedDoctorId={setSelectedDoctorId}
-              onUpdateAppointment={(aptId, updates) => {
-                setAppointments((prev) =>
-                  prev.map((apt) => (apt.id === aptId ? { ...apt, ...updates } : apt))
-                );
-              }}
-            />
-          )}
+              {activeTab === 'patients' && (
+                <PatientsView
+                  patients={patients}
+                  appointments={appointments}
+                  activeDoctor={activeDoctor}
+                  searchQuery={searchQuery}
+                  doctors={doctors}
+                  onOpenPatientRecord={handleOpenPatientRecord}
+                  evolutions={evolutions}
+                  onOpenVoiceEvolution={handleOpenVoiceEvolution}
+                  onOpenNewPatient={() => {
+                    setEditingPatient(null);
+                    setIsPatientModalOpen(true);
+                  }}
+                  onEditPatient={(pat) => {
+                    setEditingPatient(pat);
+                    setIsPatientModalOpen(true);
+                  }}
+                  onOpenNewAppointment={(patId) => handleOpenNewAppointment(patId, '09:00', todayStr, 45, activeDoctor?.id)}
+                  onNavigateToPlanner={() => setActiveTab('monthly-planner')}
+                  onDeletePatient={handleDeletePatient}
+                  onUpdateDoctorPhone={handleUpdateDoctorPhone}
+                />
+              )}
 
-          {activeTab === 'clinic' && (
-            <ClinicSettingsView
-              doctors={doctors}
-              onResetData={handleResetData}
-              onOpenNewProfessional={handleOpenNewProfessional}
-              onNavigateToProfessionals={() => setActiveTab('professionals')}
-            />
-          )}
-        </div>
-      </main>
-      </>
+              {activeTab === 'professionals' && (
+                <ProfessionalsView
+                  doctors={doctors}
+                  onOpenNewProfessional={handleOpenNewProfessional}
+                  onDeleteProfessional={handleDeleteProfessional}
+                  onSelectDoctorForSchedule={(docId) => {
+                    setSelectedDoctorId(docId);
+                    setActiveTab('schedule');
+                  }}
+                  onNavigateToPlanner={() => setActiveTab('monthly-planner')}
+                  onUpdateDoctorPhone={handleUpdateDoctorPhone}
+                  searchQuery={searchQuery}
+                />
+              )}
+
+              {activeTab === 'financial' && (
+                <MonthlyFinancialSettlementView
+                  doctors={doctors}
+                  patients={patients}
+                  appointments={appointments}
+                  currentUser={currentUser}
+                  selectedDoctorId={selectedDoctorId}
+                  setSelectedDoctorId={setSelectedDoctorId}
+                  onUpdateAppointment={(aptId, updates) => {
+                    setAppointments((prev) =>
+                      prev.map((apt) => (apt.id === aptId ? { ...apt, ...updates } : apt))
+                    );
+                  }}
+                />
+              )}
+
+              {activeTab === 'clinic' && (
+                <ClinicSettingsView
+                  doctors={doctors}
+                  onResetData={handleResetData}
+                  onOpenNewProfessional={handleOpenNewProfessional}
+                  onNavigateToProfessionals={() => setActiveTab('professionals')}
+                />
+              )}
+            </div>
+          </main>
+        </>
       )}
 
       {/* Modals */}
@@ -1287,6 +1364,7 @@ export default function App() {
         onSavePatient={handleSavePatient}
         doctors={doctors}
         initialPatientData={editingPatient}
+        onUpdateDoctorPhone={handleUpdateDoctorPhone}
       />
 
       <NewProfessionalModal
@@ -1324,7 +1402,7 @@ export default function App() {
               if (prev.some((d) => d.id === user.professional.id)) {
                 return prev.map((d) =>
                   d.id === user.professional.id
-                    ? { ...d, avatar: d.avatar || userAvatar }
+                    ? { ...d, avatar: d.avatar || userAvatar, phone: user.professional.phone || d.phone }
                     : d
                 );
               }
@@ -1333,6 +1411,7 @@ export default function App() {
                 userId: user.id,
                 name: user.name,
                 email: user.email,
+                phone: user.professional.phone || '',
                 profession: user.professional.specialty?.includes('Enfermagem')
                   ? 'Enfermagem'
                   : user.professional.specialty?.includes('Fono')
@@ -1345,7 +1424,7 @@ export default function App() {
                 crm: user.professional.crm || 'Registro Ativo',
                 avatar: userAvatar,
                 color: '#0d9488',
-                baseAddress: 'Praia do Canto, Vitória - ES',
+                baseAddress: user.professional.baseAddress || 'Praia do Canto, Vitória - ES',
                 baseCoordinates: {
                   latitude: user.professional.latitude ?? -20.3012,
                   longitude: user.professional.longitude ?? -40.2925
@@ -1391,7 +1470,7 @@ export default function App() {
         onUpdateProfile={handleUpdateProfile}
         onLogout={handleLogout}
       />
-          <VoiceEvolutionModal
+      <VoiceEvolutionModal
         isOpen={isVoiceEvoModalOpen}
         onClose={() => {
           setIsVoiceEvoModalOpen(false);

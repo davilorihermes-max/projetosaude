@@ -24,6 +24,12 @@ import {
 } from 'lucide-react';
 import './Dashboard.css';
 import Avatar from './Avatar';
+import {
+  buildWazeNavigationUrl,
+  buildGoogleMapsUrl,
+  extractFamilyContacts,
+  buildWhatsAppUrl
+} from '../services/geocodingService';
 
 export default function Dashboard({
   appointments = [],
@@ -34,7 +40,9 @@ export default function Dashboard({
   onOpenNewPatient,
   onOpenPatientRecord,
   activeDoctor,
-  searchQuery = ''
+  searchQuery = '',
+  evolutions = [],
+  onOpenVoiceEvolution
 }) {
   const isAllDoctors = !activeDoctor || activeDoctor.id === 'all';
   const realTodayStr = new Date().toISOString().slice(0, 10);
@@ -92,8 +100,6 @@ export default function Dashboard({
           }
         }
         return true;
-
-
       })
       .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
   }, [appointments, selectedDate, isAllDoctors, activeDoctor, searchQuery, patients]);
@@ -394,6 +400,18 @@ export default function Dashboard({
                 todayAppointments.map((apt, index) => {
                   const patient = patients.find((p) => p.id === apt.patientId);
                   const isAttending = apt.status === 'in_progress';
+                  const addrTarget = patient?.address || apt.address || 'Vitória - ES';
+                  const wazeUrl = buildWazeNavigationUrl({
+                    address: addrTarget,
+                    latitude: patient?.latitude,
+                    longitude: patient?.longitude
+                  });
+                  const mapsUrl = buildGoogleMapsUrl({
+                    address: addrTarget,
+                    latitude: patient?.latitude,
+                    longitude: patient?.longitude
+                  });
+                  const familyContacts = extractFamilyContacts(patient);
 
                   return (
                     <div key={apt.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -439,14 +457,11 @@ export default function Dashboard({
                               {getStatusBadge(apt.status)}
                             </div>
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--primary)', marginTop: '0.25rem', fontWeight: 600 }}>
+                            {/* Endereço Clicável -> Abre Waze direto + opção Maps */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', color: 'var(--primary)', marginTop: '0.25rem', fontWeight: 600, flexWrap: 'wrap' }}>
                               <MapPin size={14} />
                               <a
-                                href={`https://www.google.com/maps/search/?api=1&query=${
-                                  patient?.latitude && patient?.longitude
-                                    ? `${patient.latitude},${patient.longitude}`
-                                    : encodeURIComponent(patient?.address || apt.address || 'Vitória - ES')
-                                }`}
+                                href={wazeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={{
@@ -457,12 +472,31 @@ export default function Dashboard({
                                   alignItems: 'center',
                                   gap: '0.35rem'
                                 }}
-                                title="Abrir localização no Google Maps para navegação GPS"
+                                title="Clique no endereço para abrir a rota no Waze"
                               >
-                                <span>{patient?.address || apt.address}</span>
-                                <span style={{ fontSize: '0.7rem', padding: '1px 5px', borderRadius: '4px', background: 'var(--primary-subtle)', fontWeight: 700 }}>
-                                  Maps ↗
+                                <span style={{ textDecoration: 'underline', textUnderlineOffset: '2px' }}>
+                                  {patient?.address || apt.address}
                                 </span>
+                                <span style={{ fontSize: '0.7rem', padding: '2px 6px', borderRadius: '4px', background: '#0ea5e9', color: '#ffffff', fontWeight: 700 }}>
+                                  🚗 Waze
+                                </span>
+                              </a>
+                              <a
+                                href={mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                  fontSize: '0.7rem',
+                                  padding: '2px 6px',
+                                  borderRadius: '4px',
+                                  background: 'var(--primary-subtle)',
+                                  color: 'var(--primary)',
+                                  fontWeight: 700,
+                                  textDecoration: 'none'
+                                }}
+                                title="Abrir também no Google Maps"
+                              >
+                                Maps ↗
                               </a>
                             </div>
 
@@ -471,9 +505,20 @@ export default function Dashboard({
                                 <Clock size={12} /> {apt.time} ({apt.durationMinutes || 45} min)
                               </span>
                               <span>• {apt.type}</span>
-                              {patient?.caregiver && (
-                                <span style={{ color: 'var(--text-muted)' }}>
-                                  • Cuidador(a): <strong>{String(typeof patient.caregiver === 'object' ? (patient.caregiver?.name || '') : patient.caregiver).split('-')[0].trim()}</strong>
+                              {familyContacts.length > 0 && (
+                                <span style={{ color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                  • {familyContacts[0].role}: <strong>{familyContacts[0].name}</strong>
+                                  {familyContacts[0].phone && (
+                                    <a
+                                      href={buildWhatsAppUrl(familyContacts[0].phone)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      style={{ color: '#059669', fontWeight: 700, textDecoration: 'none' }}
+                                      title="Chamar familiar no WhatsApp"
+                                    >
+                                      ({familyContacts[0].phone})
+                                    </a>
+                                  )}
                                 </span>
                               )}
                             </div>

@@ -401,3 +401,224 @@ export async function resolveAddressCoordinates(addressText) {
   return { latitude: -20.315500, longitude: -40.292500, source: 'default', matched: 'Vitória - ES (Padrão)' };
 }
 
+
+/**
+ * Gera link universal do Waze (Deep Link mobile + Waze Live Map web)
+ * Ao clicar no endereço, já abre o Waze com a rota iniciada (navigate=yes).
+ */
+export function buildWazeNavigationUrl(location = {}) {
+  if (typeof location === 'string') {
+    const q = location.trim() || 'Vitória - ES';
+    return `https://waze.com/ul?q=${encodeURIComponent(q)}&navigate=yes`;
+  }
+
+  const addr = (location?.address || '').trim();
+  const rawLat = Number(location?.latitude ?? location?.coordinates?.latitude);
+  const rawLon = Number(location?.longitude ?? location?.coordinates?.longitude);
+  const hasValidCoords = Number.isFinite(rawLat) && Number.isFinite(rawLon) && rawLat !== 0 && rawLon !== 0;
+
+  if (addr && hasValidCoords) {
+    return `https://waze.com/ul?q=${encodeURIComponent(addr)}&ll=${rawLat},${rawLon}&navigate=yes`;
+  }
+  if (hasValidCoords) {
+    return `https://waze.com/ul?ll=${rawLat},${rawLon}&navigate=yes`;
+  }
+  const fallbackQuery = addr || 'Vitória - ES';
+  return `https://waze.com/ul?q=${encodeURIComponent(fallbackQuery)}&navigate=yes`;
+}
+
+/**
+ * Gera link universal do Google Maps para busca ou rota
+ */
+export function buildGoogleMapsUrl(location = {}) {
+  if (typeof location === 'string') {
+    const q = location.trim() || 'Vitória - ES';
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+  }
+
+  const addr = (location?.address || '').trim();
+  const rawLat = Number(location?.latitude ?? location?.coordinates?.latitude);
+  const rawLon = Number(location?.longitude ?? location?.coordinates?.longitude);
+  const hasValidCoords = Number.isFinite(rawLat) && Number.isFinite(rawLon) && rawLat !== 0 && rawLon !== 0;
+
+  if (addr) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`;
+  }
+  if (hasValidCoords) {
+    return `https://www.google.com/maps/search/?api=1&query=${rawLat},${rawLon}`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('Vitória - ES')}`;
+}
+
+/**
+ * Formata máscara amigável de telefone brasileiro (DDD + 8 ou 9 dígitos)
+ */
+export function formatPhoneDisplay(value = '') {
+  const digits = String(value || '').replace(/\D/g, '').slice(0, 11);
+  if (!digits) return '';
+  if (digits.length > 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`;
+  }
+  if (digits.length > 6) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  if (digits.length > 2) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  }
+  return `(${digits}`;
+}
+
+/**
+ * Gera link direto para conversa no WhatsApp (wa.me)
+ */
+export function buildWhatsAppUrl(phone = '', message = '') {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits || digits.length < 8) return null;
+  const withCountry = digits.startsWith('55') && digits.length >= 12 ? digits : `55${digits}`;
+  const baseUrl = `https://wa.me/${withCountry}`;
+  return message ? `${baseUrl}?text=${encodeURIComponent(message)}` : baseUrl;
+}
+
+/**
+ * Gera link direto para chamada telefônica (tel:)
+ */
+export function buildTelUrl(phone = '') {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits || digits.length < 8) return null;
+  return `tel:${digits}`;
+}
+
+/**
+ * Extrai e normaliza todos os contatos familiares registrados na ficha do paciente
+ * (Mãe, Pai, Familiar / Cuidador Responsável e contatos extras)
+ */
+export function extractFamilyContacts(patient = {}) {
+  if (!patient) return [];
+  const contacts = [];
+
+  // 1. Contato da Mãe
+  const motherName = (patient.motherName || '').trim();
+  const motherPhone = (patient.motherPhone || '').trim();
+  if (motherName || motherPhone) {
+    contacts.push({
+      id: 'mother',
+      role: 'Mãe',
+      name: motherName || 'Mãe do(a) paciente',
+      phone: motherPhone,
+      whatsappUrl: buildWhatsAppUrl(motherPhone),
+      telUrl: buildTelUrl(motherPhone)
+    });
+  }
+
+  // 2. Contato do Pai
+  const fatherName = (patient.fatherName || '').trim();
+  const fatherPhone = (patient.fatherPhone || '').trim();
+  if (fatherName || fatherPhone) {
+    contacts.push({
+      id: 'father',
+      role: 'Pai',
+      name: fatherName || 'Pai do(a) paciente',
+      phone: fatherPhone,
+      whatsappUrl: buildWhatsAppUrl(fatherPhone),
+      telUrl: buildTelUrl(fatherPhone)
+    });
+  }
+
+  // 3. Familiar / Cuidador(a) Responsável
+  const rawCaregiver = typeof patient.caregiver === 'string' ? patient.caregiver.trim() : '';
+  let caregiverPhone = (patient.caregiverPhone || '').trim();
+  let caregiverName = rawCaregiver;
+
+  if (rawCaregiver && !caregiverPhone) {
+    const phoneMatch = rawCaregiver.match(/(\(?\d{2}\)?\s*9?\d{4}[-\s]?\d{4})/);
+    if (phoneMatch) {
+      caregiverPhone = phoneMatch[1].trim();
+      caregiverName = rawCaregiver
+        .replace(phoneMatch[0], '')
+        .replace(/[-•|]\s*Tel:?\s*$/i, '')
+        .replace(/Tel:?\s*$/i, '')
+        .replace(/[-•|]\s*$/, '')
+        .trim();
+    }
+  }
+
+  if (caregiverName || caregiverPhone) {
+    const isDuplicateMother = motherName && caregiverName.toLowerCase().includes(motherName.toLowerCase());
+    const isDuplicateFather = fatherName && caregiverName.toLowerCase().includes(fatherName.toLowerCase());
+    if (!isDuplicateMother && !isDuplicateFather) {
+      contacts.push({
+        id: 'caregiver',
+        role: 'Familiar / Cuidador(a)',
+        name: caregiverName || 'Familiar Responsável',
+        phone: caregiverPhone,
+        whatsappUrl: buildWhatsAppUrl(caregiverPhone),
+        telUrl: buildTelUrl(caregiverPhone)
+      });
+    }
+  }
+
+  // 4. Contatos familiares adicionais (array opcional familyContacts)
+  if (Array.isArray(patient.familyContacts)) {
+    patient.familyContacts.forEach((fc, idx) => {
+      if (!fc || (!fc.name && !fc.phone)) return;
+      const alreadyExists = contacts.some(
+        (c) =>
+          (fc.name && c.name.toLowerCase() === fc.name.trim().toLowerCase()) &&
+          (fc.phone && c.phone === fc.phone.trim())
+      );
+      if (!alreadyExists) {
+        contacts.push({
+          id: fc.id || `fam-${idx}`,
+          role: fc.role || 'Familiar',
+          name: (fc.name || 'Familiar').trim(),
+          phone: (fc.phone || '').trim(),
+          whatsappUrl: buildWhatsAppUrl(fc.phone),
+          telUrl: buildTelUrl(fc.phone)
+        });
+      }
+    });
+  }
+
+  return contacts;
+}
+
+/**
+ * Retorna a lista completa de membros da equipe (Care Team) que atendem o paciente,
+ * incluindo nome, especialidade, registro e telefone/WhatsApp de cada profissional.
+ */
+export function resolveCareTeamContacts(patient = {}, doctors = [], appointments = []) {
+  if (!patient) return [];
+
+  const directIds = Array.isArray(patient.careTeamProfessionalIds)
+    ? patient.careTeamProfessionalIds
+    : [];
+  const memberIds = Array.isArray(patient.careTeamMembers)
+    ? patient.careTeamMembers.map((m) => (typeof m === 'object' ? m.professionalId : m)).filter(Boolean)
+    : [];
+  const appointmentDocIds = Array.isArray(appointments)
+    ? appointments
+        .filter((a) => a && a.patientId === patient.id && (a.doctorId || a.professionalId))
+        .map((a) => a.doctorId || a.professionalId)
+    : [];
+
+  const allTeamIds = new Set([...directIds, ...memberIds, ...appointmentDocIds]);
+
+  return (doctors || [])
+    .filter((doc) => doc && doc.id !== 'all' && allTeamIds.has(doc.id))
+    .map((doc) => {
+      const phone = (doc.phone || '').trim();
+      return {
+        id: doc.id,
+        name: doc.name,
+        profession: doc.profession || 'Fisioterapia',
+        specialty: doc.specialty || 'Atendimento Domiciliar',
+        councilNumber: doc.councilNumber || doc.crm || '',
+        phone,
+        email: doc.email || '',
+        avatar: doc.avatar || null,
+        color: doc.color || '#0284c7',
+        whatsappUrl: buildWhatsAppUrl(phone),
+        telUrl: buildTelUrl(phone)
+      };
+    });
+}

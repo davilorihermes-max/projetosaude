@@ -1,7 +1,26 @@
 // src/components/NewPatientModal.jsx
 import React, { useState, useEffect } from 'react';
-import { X, UserPlus, MapPin, Stethoscope, Plus, Trash2, CheckCircle2, ShieldCheck, Clock, Calendar, Zap } from 'lucide-react';
-import { resolveAddressCoordinates } from '../services/geocodingService';
+import {
+  X,
+  UserPlus,
+  MapPin,
+  Stethoscope,
+  Plus,
+  Trash2,
+  CheckCircle2,
+  ShieldCheck,
+  Clock,
+  Phone,
+  Users,
+  Navigation,
+  ExternalLink
+} from 'lucide-react';
+import {
+  resolveAddressCoordinates,
+  buildWazeNavigationUrl,
+  buildGoogleMapsUrl,
+  formatPhoneDisplay
+} from '../services/geocodingService';
 
 export const CLINICAL_SPECIALTY_OPTIONS = [
   'Fisioterapia Motora',
@@ -41,7 +60,8 @@ export default function NewPatientModal({
   onClose,
   onSavePatient,
   doctors = [],
-  initialPatientData = null
+  initialPatientData = null,
+  onUpdateDoctorPhone = null
 }) {
   const [name, setName] = useState('');
   const [cpf, setCpf] = useState('');
@@ -50,9 +70,21 @@ export default function NewPatientModal({
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
+  const [accessNotes, setAccessNotes] = useState('');
   const [patientCoordinates, setPatientCoordinates] = useState({ latitude: -20.3155, longitude: -40.2925 });
   const [resolvedLocationName, setResolvedLocationName] = useState('');
+
+  // Contatos Familiares (Mãe, Pai e Familiar / Cuidador Responsável)
+  const [motherName, setMotherName] = useState('');
+  const [motherPhone, setMotherPhone] = useState('');
+  const [fatherName, setFatherName] = useState('');
+  const [fatherPhone, setFatherPhone] = useState('');
   const [caregiver, setCaregiver] = useState('');
+  const [caregiverPhone, setCaregiverPhone] = useState('');
+
+  // Edição rápida de telefone de membro da equipe direto na ficha
+  const [editingDocPhoneId, setEditingDocPhoneId] = useState(null);
+  const [tempDocPhone, setTempDocPhone] = useState('');
 
   // Demandas Terapêuticas cadastradas diretamente no perfil do paciente
   const [demands, setDemands] = useState([
@@ -81,13 +113,42 @@ export default function NewPatientModal({
       setPhone(initialPatientData.phone || '');
       setEmail(initialPatientData.email || '');
       setAddress(initialPatientData.address || '');
+      setAccessNotes(initialPatientData.accessNotes || '');
       if (initialPatientData.latitude && initialPatientData.longitude) {
         setPatientCoordinates({
           latitude: initialPatientData.latitude,
           longitude: initialPatientData.longitude
         });
       }
-      setCaregiver(initialPatientData.caregiver || '');
+      setMotherName(initialPatientData.motherName || '');
+      setMotherPhone(initialPatientData.motherPhone || '');
+      setFatherName(initialPatientData.fatherName || '');
+      setFatherPhone(initialPatientData.fatherPhone || '');
+
+      // Se caregiver continha "- Tel: (XX) ...", separa nome e telefone para edição limpa
+      const rawCaregiver = initialPatientData.caregiver || '';
+      const rawCaregiverPhone = initialPatientData.caregiverPhone || '';
+      if (rawCaregiver && !rawCaregiverPhone) {
+        const match = rawCaregiver.match(/(\(?\d{2}\)?\s*9?\d{4}[-\s]?\d{4})/);
+        if (match) {
+          setCaregiverPhone(match[1].trim());
+          setCaregiver(
+            rawCaregiver
+              .replace(match[0], '')
+              .replace(/[-•|]\s*Tel:?\s*$/i, '')
+              .replace(/Tel:?\s*$/i, '')
+              .replace(/[-•|]\s*$/, '')
+              .trim()
+          );
+        } else {
+          setCaregiver(rawCaregiver);
+          setCaregiverPhone('');
+        }
+      } else {
+        setCaregiver(rawCaregiver);
+        setCaregiverPhone(rawCaregiverPhone);
+      }
+
       if (initialPatientData.demands && initialPatientData.demands.length > 0) {
         const normalized = initialPatientData.demands.map((d) => ({
           ...d,
@@ -108,9 +169,15 @@ export default function NewPatientModal({
       setPhone('');
       setEmail('');
       setAddress('');
+      setAccessNotes('');
       setPatientCoordinates({ latitude: -20.3155, longitude: -40.2925 });
       setResolvedLocationName('');
+      setMotherName('');
+      setMotherPhone('');
+      setFatherName('');
+      setFatherPhone('');
       setCaregiver('');
+      setCaregiverPhone('');
       setDemands([
         {
           id: `dem-${Date.now()}-1`,
@@ -123,6 +190,8 @@ export default function NewPatientModal({
       ]);
       setSelectedCareTeamIds([]);
     }
+    setEditingDocPhoneId(null);
+    setTempDocPhone('');
   }, [initialPatientData, isOpen]);
 
   const triggerGeocode = async (val) => {
@@ -264,14 +333,14 @@ export default function NewPatientModal({
     );
   };
 
+  const birthYear = birthDate ? new Date(birthDate).getFullYear() : 1990;
+  const calculatedAge = Math.max(0, 2026 - birthYear);
+  const isPediatric = calculatedAge < 18;
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     // ÚNICA informação obrigatória: Nome Completo do Paciente!
     if (!name || !name.trim()) return;
-
-    // Calcular idade aproximada se houver data de nascimento
-    const birthYear = birthDate ? new Date(birthDate).getFullYear() : 1990;
-    const age = 2026 - birthYear;
 
     let coords = patientCoordinates;
     if (address && address.trim()) {
@@ -285,19 +354,34 @@ export default function NewPatientModal({
 
     const patientId = initialPatientData?.id || `pat-${Date.now()}`;
 
+    // Formata string de resumo do cuidador mantendo compatibilidade com componentes legados
+    const cleanCaregiverName = caregiver.trim();
+    const cleanCaregiverPhone = caregiverPhone.trim();
+    const formattedCaregiverSummary =
+      cleanCaregiverName && cleanCaregiverPhone && !cleanCaregiverName.includes(cleanCaregiverPhone)
+        ? `${cleanCaregiverName} - Tel: ${cleanCaregiverPhone}`
+        : cleanCaregiverName || (motherName.trim() ? `${motherName.trim()} (Mãe)${motherPhone.trim() ? ` - Tel: ${motherPhone.trim()}` : ''}` : '');
+
     const newPatient = {
       id: patientId,
       name: name.trim(),
       cpf: cpf.trim() || `000.${Math.floor(100 + Math.random() * 900)}.${Math.floor(100 + Math.random() * 900)}-00`,
       birthDate: birthDate || '1990-01-01',
-      age: Math.max(1, age || 35),
+      age: Math.max(1, calculatedAge || 35),
+      isChild: isPediatric,
       gender: gender || 'Feminino',
       phone: phone.trim() || '',
       email: email.trim() || '',
-      address: address.trim() || 'São Paulo - SP',
+      address: address.trim() || 'Vitória - ES',
+      accessNotes: accessNotes.trim() || '',
       latitude: coords.latitude,
       longitude: coords.longitude,
-      caregiver: caregiver.trim() || '',
+      motherName: motherName.trim() || '',
+      motherPhone: motherPhone.trim() || '',
+      fatherName: fatherName.trim() || '',
+      fatherPhone: fatherPhone.trim() || '',
+      caregiver: formattedCaregiverSummary,
+      caregiverPhone: cleanCaregiverPhone,
       demands: demands.length > 0 ? demands : [
         {
           id: `dem-${patientId}-1`,
@@ -322,17 +406,29 @@ export default function NewPatientModal({
 
   if (!isOpen) return null;
 
+  const wazePreviewUrl = buildWazeNavigationUrl({
+    address: address || 'Vitória - ES',
+    latitude: patientCoordinates.latitude,
+    longitude: patientCoordinates.longitude
+  });
+
+  const mapsPreviewUrl = buildGoogleMapsUrl({
+    address: address || 'Vitória - ES',
+    latitude: patientCoordinates.latitude,
+    longitude: patientCoordinates.longitude
+  });
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-content"
-        style={{ maxWidth: '680px', maxHeight: '90vh', overflowY: 'auto' }}
+        style={{ maxWidth: '720px', maxHeight: '92vh', overflowY: 'auto' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <h3 style={{ fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <UserPlus size={20} color="var(--primary)" />
-            {initialPatientData ? 'Editar Cadastro do Paciente' : 'Cadastrar Novo Paciente'}
+            {initialPatientData ? 'Editar Ficha do Paciente' : 'Cadastrar Novo Paciente'}
           </h3>
           <button className="btn-icon" onClick={onClose} type="button">
             <X size={18} />
@@ -355,7 +451,7 @@ export default function NewPatientModal({
             }}>
               <ShieldCheck size={18} color="var(--primary)" />
               <span>
-                <strong>Atenção:</strong> Apenas o <strong>Nome Completo</strong> é obrigatório. Todos os demais dados cadastrais são opcionais.
+                <strong>Ficha Completa do Paciente:</strong> Apenas o <strong>Nome Completo</strong> é obrigatório. Cadastre o endereço (com rota direta no <strong>Waze</strong>), contatos dos familiares (Pai, Mãe, Cuidador) e a equipe de atendimento.
               </span>
             </div>
 
@@ -389,7 +485,9 @@ export default function NewPatientModal({
               </div>
 
               <div className="form-group">
-                <label className="form-label">Data de Nascimento</label>
+                <label className="form-label">
+                  Data de Nascimento {isPediatric && <span style={{ color: '#0284c7', fontWeight: 700 }}>(Criança/Pediátrico)</span>}
+                </label>
                 <input
                   type="date"
                   className="form-input"
@@ -407,16 +505,16 @@ export default function NewPatientModal({
               </div>
             </div>
 
-            {/* 3. Contatos e Cuidador (Opcionais) */}
+            {/* 3. Contatos do Paciente */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
               <div className="form-group">
-                <label className="form-label">Telefone / WhatsApp</label>
+                <label className="form-label">Telefone / WhatsApp do Paciente</label>
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="(11) 90000-0000"
+                  placeholder="(27) 99999-0000"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => setPhone(formatPhoneDisplay(e.target.value))}
                 />
               </div>
 
@@ -432,27 +530,121 @@ export default function NewPatientModal({
               </div>
             </div>
 
-            <div className="form-group">
-              <label className="form-label">Cuidador(a) Responsável / Familiar</label>
-              <input
-                type="text"
-                className="form-input"
-                placeholder="Ex: Dona Maria (Mãe) - (11) 98888-7777"
-                value={caregiver}
-                onChange={(e) => setCaregiver(e.target.value)}
-              />
+            {/* 3.1. SEÇÃO DEDICADA: Contatos do Familiar do Paciente (Mãe, Pai se for criança, e Familiar/Cuidador) */}
+            <div style={{
+              background: 'var(--bg-surface-hover)',
+              border: '1px solid var(--border-light)',
+              borderRadius: '10px',
+              padding: '0.9rem 1rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.75rem'
+            }}>
+              <div>
+                <h4 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-headline)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <Users size={16} color="var(--primary)" />
+                  Contatos Familiares do Paciente (Pai, Mãe e Responsável)
+                </h4>
+                <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  Deixe registrado o contato dos pais (quando criança) e do familiar/cuidador responsável para ligação ou WhatsApp rápido na ficha.
+                </p>
+              </div>
+
+              {/* Contato da Mãe */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '0.65rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                    👩 Nome da Mãe {isPediatric ? '(Responsável)' : '(Opcional)'}
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Ex: Patrícia Oliveira"
+                    value={motherName}
+                    onChange={(e) => setMotherName(e.target.value)}
+                  />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                    📱 Telefone / WhatsApp da Mãe
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="(27) 99999-1111"
+                    value={motherPhone}
+                    onChange={(e) => setMotherPhone(formatPhoneDisplay(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              {/* Contato do Pai */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '0.65rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                    👨 Nome do Pai {isPediatric ? '(Responsável)' : '(Opcional)'}
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Ex: Marcos Oliveira"
+                    value={fatherName}
+                    onChange={(e) => setFatherName(e.target.value)}
+                  />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                    📱 Telefone / WhatsApp do Pai
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="(27) 99999-2222"
+                    value={fatherPhone}
+                    onChange={(e) => setFatherPhone(formatPhoneDisplay(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              {/* Outro Familiar / Cuidador(a) */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '0.65rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                    🤝 Familiar / Cuidador(a) Responsável
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Ex: Tatiana Guimarães (Filha)"
+                    value={caregiver}
+                    onChange={(e) => setCaregiver(e.target.value)}
+                  />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label" style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                    📱 Telefone / WhatsApp do Familiar
+                  </label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="(27) 99923-4512"
+                    value={caregiverPhone}
+                    onChange={(e) => setCaregiverPhone(formatPhoneDisplay(e.target.value))}
+                  />
+                </div>
+              </div>
             </div>
 
-            {/* 4. Endereço Residencial com Mapa Integrado */}
+            {/* 4. Endereço Residencial com Waze e Mapa Integrado */}
             <div className="form-group">
               <label className="form-label" style={{ fontWeight: 600 }}>
-                Endereço Residencial (Domicílio de Atendimento)
+                Endereço Residencial (Domicílio de Atendimento — Abre no Waze e Maps)
               </label>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="Ex: Rua Vergueiro, 1500, São Paulo ou CEP (04101-000)..."
+                  placeholder="Ex: Rua Aleixo Netto, 800 - Praia do Canto, Vitória - ES ou CEP..."
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   onKeyDown={(e) => {
@@ -461,7 +653,7 @@ export default function NewPatientModal({
                       triggerGeocode(address);
                     }
                   }}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: '220px' }}
                 />
                 <button
                   type="button"
@@ -476,19 +668,75 @@ export default function NewPatientModal({
                 </button>
               </div>
 
+              {/* Atalhos diretos para abrir o endereço no Waze ou Google Maps */}
               <div style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                marginTop: '0.35rem',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+                marginTop: '0.45rem',
                 fontSize: '0.75rem'
               }}>
                 <span style={{ color: 'var(--primary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                  <MapPin size={12} /> {resolvedLocationName || (isGeocoding ? 'Localizando endereço no mapa...' : 'Digite o endereço ou CEP acima')}
+                  <MapPin size={12} /> {resolvedLocationName || (isGeocoding ? 'Localizando endereço no mapa...' : 'Clique em Waze para abrir a navegação até o paciente')}
                 </span>
-                <span style={{ color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                  Lat: {patientCoordinates.latitude.toFixed(4)}, Lon: {patientCoordinates.longitude.toFixed(4)}
-                </span>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <a
+                    href={wazePreviewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      background: '#0284c7',
+                      color: '#ffffff',
+                      padding: '0.22rem 0.6rem',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.72rem',
+                      textDecoration: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.25rem'
+                    }}
+                    title="Abrir endereço direto no Waze para deslocamento"
+                  >
+                    <Navigation size={11} /> 🚗 Abrir no Waze
+                  </a>
+                  <a
+                    href={mapsPreviewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      background: 'var(--primary-subtle)',
+                      color: 'var(--primary)',
+                      border: '1px solid var(--primary-border)',
+                      padding: '0.2rem 0.55rem',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.72rem',
+                      textDecoration: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.25rem'
+                    }}
+                    title="Abrir endereço no Google Maps"
+                  >
+                    📍 Maps <ExternalLink size={10} />
+                  </a>
+                </div>
+              </div>
+
+              {/* Observações de Portaria / Acesso */}
+              <div style={{ marginTop: '0.5rem' }}>
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ fontSize: '0.8rem' }}
+                  placeholder="Observações de portaria/acesso (Ex: Apto 302, avisar portaria, vaga de visitante...)"
+                  value={accessNotes}
+                  onChange={(e) => setAccessNotes(e.target.value)}
+                />
               </div>
 
               {/* PEQUENO MAPA ABAIXO DO ENDEREÇO RESIDENCIAL */}
@@ -512,13 +760,15 @@ export default function NewPatientModal({
                   color: 'var(--text-muted)'
                 }}>
                   <span>🗺️ Localização Residencial Mapeada</span>
-                  <span>OpenStreetMap Satélite/Vias</span>
+                  <span style={{ fontFamily: 'monospace' }}>
+                    Lat: {patientCoordinates.latitude.toFixed(4)}, Lon: {patientCoordinates.longitude.toFixed(4)}
+                  </span>
                 </div>
                 <iframe
                   key={`${patientCoordinates.latitude.toFixed(5)}-${patientCoordinates.longitude.toFixed(5)}`}
                   title="Mapa Residencial do Paciente"
                   width="100%"
-                  height="160"
+                  height="150"
                   style={{ border: 0, display: 'block' }}
                   loading="lazy"
                   src={`https://www.openstreetmap.org/export/embed.html?bbox=${patientCoordinates.longitude - 0.008}%2C${patientCoordinates.latitude - 0.006}%2C${patientCoordinates.longitude + 0.008}%2C${patientCoordinates.latitude + 0.006}&layer=mapnik&marker=${patientCoordinates.latitude}%2C${patientCoordinates.longitude}`}
@@ -526,7 +776,7 @@ export default function NewPatientModal({
               </div>
             </div>
 
-            {/* 5. Demandas Terapêuticas do Paciente (fazem parte do cadastro do paciente) */}
+            {/* 5. Demandas Terapêuticas do Paciente */}
             <div style={{
               background: 'var(--bg-surface-hover)',
               border: '1px solid var(--border-light)',
@@ -648,7 +898,6 @@ export default function NewPatientModal({
                           <Clock size={13} color="var(--primary)" />
                           Dias e Horários Disponíveis do Paciente:
                         </label>
-                        {/* Atalhos Rápidos */}
                         <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
                           <button
                             type="button"
@@ -766,7 +1015,7 @@ export default function NewPatientModal({
               </div>
             </div>
 
-            {/* 6. Care Team do Paciente (Profissionais Cadastrados) */}
+            {/* 6. Care Team do Paciente (Profissionais que Atendem + Telefones da Equipe) */}
             <div style={{
               background: 'var(--bg-surface-hover)',
               border: '1px solid var(--border-light)',
@@ -775,10 +1024,10 @@ export default function NewPatientModal({
             }}>
               <h4 style={{ margin: '0 0 0.35rem 0', fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-headline)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <ShieldCheck size={16} color="var(--primary)" />
-                Equipe Autorizada (Care Team do Paciente)
+                Equipe que Atende o Paciente (Care Team & Telefones)
               </h4>
               <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Selecione os profissionais autorizados a atender este paciente (profissionais com conta no site ou cadastrados para a escala).
+                Selecione os profissionais que atendem este paciente. Os telefones de todos os membros selecionados ficam visíveis na ficha do paciente.
               </p>
 
               {doctors.length === 0 ? (
@@ -786,61 +1035,126 @@ export default function NewPatientModal({
                   Nenhum profissional cadastrado no sistema ainda. Você pode cadastrar fisioterapeutas no Planejador Mensal ou na aba de Equipe.
                 </div>
               ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '0.5rem' }}>
-                  {doctors.map((doc) => {
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '0.55rem' }}>
+                  {doctors.filter((d) => d.id !== 'all').map((doc) => {
                     const isSelected = selectedCareTeamIds.includes(doc.id);
-                    const hasAccount = doc.hasAccount !== false && (doc.userId || doc.email);
+                    const isEditingPhone = editingDocPhoneId === doc.id;
 
                     return (
                       <div
                         key={doc.id}
-                        onClick={() => handleToggleCareTeamDoctor(doc.id)}
                         style={{
                           display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
+                          flexDirection: 'column',
+                          gap: '0.35rem',
                           padding: '0.6rem 0.75rem',
                           borderRadius: '8px',
                           border: `1px solid ${isSelected ? 'var(--primary)' : 'var(--border-light)'}`,
                           background: isSelected ? 'var(--primary-subtle)' : 'var(--bg-card)',
-                          cursor: 'pointer',
                           transition: 'all 0.15s ease'
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <div style={{
-                            width: '20px',
-                            height: '20px',
-                            borderRadius: '4px',
-                            border: `2px solid ${isSelected ? 'var(--primary)' : 'var(--border-light)'}`,
-                            background: isSelected ? 'var(--primary)' : 'transparent',
+                        <div
+                          onClick={() => handleToggleCareTeamDoctor(doc.id)}
+                          style={{
                             display: 'flex',
                             alignItems: 'center',
-                            justifyContent: 'center',
-                            color: '#ffffff'
-                          }}>
-                            {isSelected && <CheckCircle2 size={14} color="#ffffff" />}
-                          </div>
-                          <div>
-                            <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-headline)' }}>
-                              {doc.name}
+                            justifyContent: 'space-between',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <div style={{
+                              width: '20px',
+                              height: '20px',
+                              borderRadius: '4px',
+                              border: `2px solid ${isSelected ? 'var(--primary)' : 'var(--border-light)'}`,
+                              background: isSelected ? 'var(--primary)' : 'transparent',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: '#ffffff',
+                              flexShrink: 0
+                            }}>
+                              {isSelected && <CheckCircle2 size={14} color="#ffffff" />}
                             </div>
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              {doc.specialty || doc.profession || 'Profissional de Saúde'}
+                            <div>
+                              <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-headline)' }}>
+                                {doc.name}
+                              </div>
+                              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                {doc.specialty || doc.profession || 'Profissional de Saúde'}
+                              </div>
                             </div>
                           </div>
                         </div>
 
-                        <span style={{
-                          fontSize: '0.68rem',
-                          padding: '2px 6px',
-                          borderRadius: '4px',
-                          fontWeight: 600,
-                          background: hasAccount ? 'rgba(37, 99, 235, 0.1)' : 'rgba(100, 116, 139, 0.1)',
-                          color: hasAccount ? 'var(--primary)' : 'var(--text-muted)'
-                        }}>
-                          {hasAccount ? 'Com Conta' : 'Sem Conta'}
-                        </span>
+                        {/* Linha de Telefone do Membro da Equipe */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingTop: '0.25rem',
+                            borderTop: '1px dashed var(--border-light)',
+                            fontSize: '0.73rem'
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {isEditingPhone ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', width: '100%' }}>
+                              <input
+                                type="text"
+                                className="form-input"
+                                style={{ padding: '0.2rem 0.45rem', fontSize: '0.74rem', height: '26px', flex: 1 }}
+                                placeholder="(27) 99999-0000"
+                                value={tempDocPhone}
+                                onChange={(e) => setTempDocPhone(formatPhoneDisplay(e.target.value))}
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ padding: '0.2rem 0.45rem', fontSize: '0.7rem' }}
+                                onClick={() => {
+                                  if (onUpdateDoctorPhone) {
+                                    onUpdateDoctorPhone(doc.id, tempDocPhone);
+                                  }
+                                  setEditingDocPhoneId(null);
+                                }}
+                              >
+                                Salvar
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: doc.phone ? 'var(--text-body)' : 'var(--text-muted)', fontWeight: doc.phone ? 600 : 400 }}>
+                                <Phone size={11} color="var(--primary)" />
+                                {doc.phone || 'Sem telefone cadastrado'}
+                              </span>
+                              {onUpdateDoctorPhone && (
+                                <button
+                                  type="button"
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    color: 'var(--primary)',
+                                    fontSize: '0.7rem',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    padding: '0 2px'
+                                  }}
+                                  onClick={() => {
+                                    setEditingDocPhoneId(doc.id);
+                                    setTempDocPhone(doc.phone || '');
+                                  }}
+                                >
+                                  {doc.phone ? 'Editar fone' : '+ Informar fone'}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -854,7 +1168,7 @@ export default function NewPatientModal({
               Cancelar
             </button>
             <button type="submit" className="btn btn-primary" style={{ fontWeight: 700 }}>
-              {initialPatientData ? 'Salvar Alterações' : 'Cadastrar Paciente'}
+              {initialPatientData ? 'Salvar Alterações na Ficha' : 'Cadastrar Paciente'}
             </button>
           </div>
         </form>
