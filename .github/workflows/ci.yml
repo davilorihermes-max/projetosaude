@@ -45,8 +45,22 @@ jobs:
   validate-frontend-and-api:
     name: Frontend & API (Vitest & Vite Build)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: projetosaude_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d projetosaude_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: "file:./dev.db"
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/projetosaude_ci
       JWT_SECRET: "ci_jwt_secret_key_2026"
 
     steps:
