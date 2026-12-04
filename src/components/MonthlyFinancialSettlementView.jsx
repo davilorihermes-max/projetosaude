@@ -167,6 +167,8 @@ export default function MonthlyFinancialSettlementView({
   patients = [],
   appointments = [],
   currentUser,
+  isTherapistRestricted = false,
+  loggedInDoctorId = null,
   selectedDoctorId,
   setSelectedDoctorId,
   onUpdateAppointment
@@ -178,6 +180,7 @@ export default function MonthlyFinancialSettlementView({
   const [consolidatedViewMode, setConsolidatedViewMode] = useState('by_patient'); // 'by_patient' | 'chronological'
   const [includeScheduled, setIncludeScheduled] = useState(false);
   const [internalDoctorId, setInternalDoctorId] = useState(() => {
+    if (isTherapistRestricted && loggedInDoctorId) return loggedInDoctorId;
     if (selectedDoctorId && selectedDoctorId !== 'all') return selectedDoctorId;
     if (currentUser?.professionalId) return currentUser.professionalId;
     const match = (doctors || []).find(
@@ -187,7 +190,9 @@ export default function MonthlyFinancialSettlementView({
     return doctors[0]?.id || 'doc-1';
   });
 
-  const effectiveDoctorId = selectedDoctorId && selectedDoctorId !== 'all' ? selectedDoctorId : internalDoctorId;
+  const effectiveDoctorId = isTherapistRestricted
+    ? (loggedInDoctorId || currentUser?.professionalId || internalDoctorId)
+    : (selectedDoctorId && selectedDoctorId !== 'all' ? selectedDoctorId : internalDoctorId);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -224,9 +229,13 @@ export default function MonthlyFinancialSettlementView({
       } catch {}
     }
     if (cloudKey) {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
       fetch(`${API_BASE_URL}/api/scheduler/cloud-state/${cloudKey}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ value })
       }).catch((err) => console.warn(`Erro ao sincronizar ${cloudKey} na nuvem:`, err));
     }
@@ -272,11 +281,13 @@ export default function MonthlyFinancialSettlementView({
     // 2. Sincronização assíncrona com o PostgreSQL na nuvem (Cross-Device)
     const syncFromCloud = async () => {
       try {
+        const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
+        const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
         const [rulesRes, overridesRes, manualRes, deletedRes] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/pricing_rules_${profId}`).catch(() => null),
-          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/settlement_overrides_${profId}`).catch(() => null),
-          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/settlement_manual_${profId}`).catch(() => null),
-          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/settlement_deleted_${profId}`).catch(() => null)
+          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/pricing_rules_${profId}`, { headers: authHeaders }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/settlement_overrides_${profId}`, { headers: authHeaders }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/settlement_manual_${profId}`, { headers: authHeaders }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/scheduler/cloud-state/settlement_deleted_${profId}`, { headers: authHeaders }).catch(() => null)
         ]);
 
         if (cancelled) return;
@@ -1082,8 +1093,10 @@ export default function MonthlyFinancialSettlementView({
       }
 
       if (!String(sessionId).startsWith('swap-ceded-')) {
+        const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
         fetch(`${API_BASE_URL}/api/scheduler/appointments/${sessionId}`, {
-          method: 'DELETE'
+          method: 'DELETE',
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
         }).catch(() => null);
       }
 
@@ -1213,9 +1226,13 @@ export default function MonthlyFinancialSettlementView({
       const swapSummaryForAgenda = formatSwapBadgeText(newSess);
       const combinedAgendaNotes = [swapSummaryForAgenda, cleanNotes].filter(Boolean).join(' • ');
       try {
+        const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
         const res = await fetch(`${API_BASE_URL}/api/scheduler/appointments`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          },
           body: JSON.stringify({
             professionalId: profId,
             patientId: newSessionPatientId,
@@ -2120,24 +2137,43 @@ export default function MonthlyFinancialSettlementView({
         </div>
 
         <div className="financial-controls">
-          <select
-            className="select-control"
-            style={{ fontWeight: 600 }}
-            value={effectiveDoctorId}
-            onChange={(e) => {
-              setInternalDoctorId(e.target.value);
-              if (setSelectedDoctorId) setSelectedDoctorId(e.target.value);
-            }}
-            title="Selecionar profissional para apuração de honorários"
-          >
-            {doctors
-              .filter((d) => d.id !== 'all')
-              .map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  {doc.name} • {doc.profession || 'Especialista'}
-                </option>
-              ))}
-          </select>
+          {isTherapistRestricted ? (
+            <div
+              className="select-control"
+              style={{
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                background: 'var(--primary-subtle)',
+                color: 'var(--primary)',
+                borderColor: 'var(--primary-border)'
+              }}
+              title="Fechamento restrito ao profissional autenticado"
+            >
+              <UserCheck size={15} />
+              <span>{activeProfessional.name}</span>
+            </div>
+          ) : (
+            <select
+              className="select-control"
+              style={{ fontWeight: 600 }}
+              value={effectiveDoctorId}
+              onChange={(e) => {
+                setInternalDoctorId(e.target.value);
+                if (setSelectedDoctorId) setSelectedDoctorId(e.target.value);
+              }}
+              title="Selecionar profissional para apuração de honorários"
+            >
+              {doctors
+                .filter((d) => d.id !== 'all')
+                .map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.name} • {doc.profession || 'Especialista'}
+                  </option>
+                ))}
+            </select>
+          )}
 
           <button
             type="button"

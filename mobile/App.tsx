@@ -42,6 +42,23 @@ export default function App() {
     null;
   const theme = isDark ? darkTheme : lightTheme;
 
+  const therapistAppointments = activeProfessional
+    ? appointments.filter((a) => a.doctorId === activeProfessional.id)
+    : [];
+  const allowedPatientIds = new Set(
+    therapistAppointments
+      .filter((a) => a.status !== 'cancelled')
+      .map((a) => a.patientId)
+  );
+  const therapistPatients = activeProfessional
+    ? patients.filter(
+        (p) =>
+          allowedPatientIds.has(p.id) ||
+          (Array.isArray(p.careTeamProfessionalIds) &&
+            p.careTeamProfessionalIds.includes(activeProfessional.id))
+      )
+    : [];
+
   useEffect(() => {
     loadInitialData();
   }, []);
@@ -121,8 +138,8 @@ export default function App() {
       <View style={[styles.screenContainer, { backgroundColor: theme.background }]}>
         <RouteScreen
           theme={theme}
-          appointments={appointments}
-          patients={patients}
+          appointments={therapistAppointments}
+          patients={therapistPatients}
           onOpenNewAppointment={() => setIsNewAptModalOpen(true)}
           onUpdateCheckIn={handleUpdateCheckIn}
           onUpdateCheckOut={handleUpdateCheckOut}
@@ -133,7 +150,7 @@ export default function App() {
       <NewAppointmentModal
         visible={isNewAptModalOpen}
         theme={theme}
-        patients={patients}
+        patients={therapistPatients}
         professional={activeProfessional}
         onClose={() => setIsNewAptModalOpen(false)}
         onSave={handleSaveNewAppointment}

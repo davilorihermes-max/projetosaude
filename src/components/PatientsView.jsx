@@ -31,6 +31,7 @@ export default function PatientsView({
   patients = [],
   appointments = [],
   activeDoctor,
+  isTherapistRestricted = false,
   doctors = [],
   evolutions = [],
   onOpenVoiceEvolution,
@@ -52,7 +53,21 @@ export default function PatientsView({
     }
   }, [searchQuery]);
 
-  const [scope, setScope] = useState(activeDoctor && activeDoctor.id !== 'all' ? 'my' : 'all');
+  const [scope, setScope] = useState(
+    isTherapistRestricted || (activeDoctor && activeDoctor.id !== 'all') ? 'my' : 'all'
+  );
+
+  React.useEffect(() => {
+    if (isTherapistRestricted) {
+      setScope('my');
+    } else if (activeDoctor && activeDoctor.id !== 'all') {
+      setScope('my');
+    } else {
+      setScope('all');
+    }
+  }, [isTherapistRestricted, activeDoctor?.id]);
+
+  const effectiveScope = isTherapistRestricted ? 'my' : scope;
 
   // IDs de pacientes vinculados aos atendimentos ou Care Team do profissional ativo
   const myPatientIds = new Set([
@@ -72,9 +87,12 @@ export default function PatientsView({
       .map((p) => p.id)
   ]);
 
-  const scopedPatients = scope === 'my' && activeDoctor && activeDoctor.id !== 'all'
-    ? patients.filter((p) => myPatientIds.has(p.id))
-    : patients;
+  const scopedPatients =
+    effectiveScope === 'my' && activeDoctor && activeDoctor.id !== 'all'
+      ? patients.filter((p) => myPatientIds.has(p.id))
+      : isTherapistRestricted
+      ? []
+      : patients;
 
   const filteredPatients = scopedPatients.filter((patient) => {
     const term = search.toLowerCase();
@@ -98,7 +116,7 @@ export default function PatientsView({
         <div>
           <h2 style={{ fontSize: '1.35rem', fontWeight: 800 }}>Gestão de Pacientes & Fichas Domiciliares</h2>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-            {scope === 'my' && activeDoctor && activeDoctor.id !== 'all' ? (
+            {effectiveScope === 'my' && activeDoctor && activeDoctor.id !== 'all' ? (
               <>
                 Exibindo <strong>{filteredPatients.length}</strong> paciente(s) sob cuidado de <strong>{activeDoctor.name}</strong>.
               </>
@@ -184,18 +202,18 @@ export default function PatientsView({
         )}
       </div>
 
-      {/* Scope Filter Bar */}
-      {activeDoctor && activeDoctor.id !== 'all' && (
+      {/* Scope Filter Bar (apenas administradores podem alternar para todos os pacientes da clínica) */}
+      {!isTherapistRestricted && activeDoctor && activeDoctor.id !== 'all' && (
         <div className="patients-filters-bar" style={{ marginBottom: '1rem' }}>
           <div className="scope-tabs">
             <button
-              className={`scope-tab ${scope === 'my' ? 'active' : ''}`}
+              className={`scope-tab ${effectiveScope === 'my' ? 'active' : ''}`}
               onClick={() => setScope('my')}
             >
               <UserCheck size={14} /> Meus Pacientes ({myCount})
             </button>
             <button
-              className={`scope-tab ${scope === 'all' ? 'active' : ''}`}
+              className={`scope-tab ${effectiveScope === 'all' ? 'active' : ''}`}
               onClick={() => setScope('all')}
             >
               <Users size={14} /> Todos da Clínica ({patients.length})
@@ -212,20 +230,22 @@ export default function PatientsView({
               <Users size={36} color="var(--primary)" />
             </div>
             <h3>
-              {scope === 'my'
+              {effectiveScope === 'my'
                 ? `Nenhum paciente vinculado ao perfil de ${activeDoctor?.name || 'seu usuário'}`
                 : 'Nenhum paciente encontrado com os filtros atuais'}
             </h3>
             <p>
-              {scope === 'my'
-                ? 'Sua conta ainda não possui pacientes vinculados ao seu Care Team. Você pode cadastrar um paciente ou visualizar o cadastro geral da clínica.'
+              {effectiveScope === 'my'
+                ? isTherapistRestricted
+                  ? 'Sua conta ainda não possui pacientes vinculados ao seu Care Team. Cadastre um novo paciente ou solicite à coordenação o vínculo na equipe de cuidado.'
+                  : 'Esta conta ainda não possui pacientes vinculados ao Care Team. Você pode cadastrar um paciente ou visualizar o cadastro geral da clínica.'
                 : 'Tente alterar os termos de busca.'}
             </p>
             <div className="empty-patients-actions">
               <button className="btn btn-primary" onClick={onOpenNewPatient}>
                 <UserPlus size={16} /> Cadastrar Novo Paciente
               </button>
-              {scope === 'my' && (
+              {!isTherapistRestricted && effectiveScope === 'my' && (
                 <button className="btn btn-secondary" onClick={() => setScope('all')}>
                   Ver Todos da Clínica ({patients.length})
                 </button>

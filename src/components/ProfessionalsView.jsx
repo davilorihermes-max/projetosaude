@@ -30,6 +30,8 @@ import {
 
 export default function ProfessionalsView({
   doctors = [],
+  isTherapistRestricted = false,
+  loggedInDoctorId = null,
   onOpenNewProfessional,
   onDeleteProfessional,
   onSelectDoctorForSchedule,
@@ -110,9 +112,11 @@ Profissional: ${doc.name}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <button className="btn btn-primary" onClick={onOpenNewProfessional}>
-            <UserPlus size={16} /> Cadastrar Profissional
-          </button>
+          {onOpenNewProfessional && (
+            <button className="btn btn-primary" onClick={onOpenNewProfessional}>
+              <UserPlus size={16} /> Cadastrar Profissional
+            </button>
+          )}
         </div>
       </div>
 
@@ -233,9 +237,11 @@ Profissional: ${doc.name}
             <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: '420px' }}>
               Não encontramos nenhum profissional com os filtros aplicados. Cadastre uma nova fisioterapeuta ou especialista da equipe.
             </p>
-            <button className="btn btn-primary" onClick={onOpenNewProfessional}>
-              <UserPlus size={16} /> Cadastrar Novo Profissional
-            </button>
+            {onOpenNewProfessional && (
+              <button className="btn btn-primary" onClick={onOpenNewProfessional}>
+                <UserPlus size={16} /> Cadastrar Novo Profissional
+              </button>
+            )}
           </div>
         ) : (
           filteredDoctors.map((doc) => {
@@ -427,7 +433,7 @@ Profissional: ${doc.name}
                     <span>{copiedId === doc.id ? 'Copiado!' : 'Acesso WhatsApp'}</span>
                   </button>
 
-                  {onSelectDoctorForSchedule && (
+                  {onSelectDoctorForSchedule && (!isTherapistRestricted || doc.id === loggedInDoctorId) && (
                     <button
                       type="button"
                       className="btn btn-secondary"

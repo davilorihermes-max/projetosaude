@@ -65,10 +65,18 @@ export default function MobileAppView({
 }) {
   const todayStr = new Date().toISOString().slice(0, 10);
 
+  const doctorScopedAppointments = useMemo(() => {
+    if (!currentUser) return [];
+    if (activeDoctor && activeDoctor.id !== 'all') {
+      return appointments.filter((a) => a.doctorId === activeDoctor.id);
+    }
+    return appointments;
+  }, [appointments, activeDoctor, currentUser]);
+
   // Lista de datas disponíveis com atendimentos
   const allDatesWithApts = useMemo(() => {
-    return Array.from(new Set(appointments.map((a) => a.date).filter(Boolean))).sort();
-  }, [appointments]);
+    return Array.from(new Set(doctorScopedAppointments.map((a) => a.date).filter(Boolean))).sort();
+  }, [doctorScopedAppointments]);
 
   // Data ativa selecionada: sempre por padrão o dia atual (hoje)
   const [selectedDate, setSelectedDate] = useState(todayStr);
@@ -263,7 +271,23 @@ export default function MobileAppView({
 
       {/* Appointments & Displacement Feed */}
       <main className="mob-sessions-feed">
-        {dayAppointments.length === 0 ? (
+        {!currentUser ? (
+          <div className="mob-empty-feed">
+            <ShieldCheck size={42} color="var(--primary)" />
+            <h3>Entre na sua conta</h3>
+            <p>
+              Por privacidade clínica, cada terapeuta visualiza apenas os seus próprios pacientes e atendimentos.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ margin: '0.85rem auto', padding: '0.6rem 1.25rem', fontWeight: 700 }}
+              onClick={onOpenLoginModal}
+            >
+              Entrar na Conta
+            </button>
+          </div>
+        ) : dayAppointments.length === 0 ? (
           <div className="mob-empty-feed">
             <Compass size={40} color="var(--primary)" />
             <h3>Nenhuma sessão nesta data</h3>

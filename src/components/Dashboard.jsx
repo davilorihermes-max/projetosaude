@@ -47,14 +47,19 @@ export default function Dashboard({
   const isAllDoctors = !activeDoctor || activeDoctor.id === 'all';
   const realTodayStr = new Date().toISOString().slice(0, 10);
 
+  const doctorScopedAppointments = useMemo(() => {
+    if (isAllDoctors) return appointments;
+    return appointments.filter((a) => a.doctorId === activeDoctor.id);
+  }, [appointments, isAllDoctors, activeDoctor]);
+
   // Lista de todas as datas que possuem atendimentos agendados
   const allDatesWithApts = useMemo(() => {
-    return Array.from(new Set(appointments.map((a) => a.date).filter(Boolean))).sort();
-  }, [appointments]);
+    return Array.from(new Set(doctorScopedAppointments.map((a) => a.date).filter(Boolean))).sort();
+  }, [doctorScopedAppointments]);
 
   // Data selecionada da rota do dia: prioriza data com atendimentos se hoje não tiver
   const [selectedDate, setSelectedDate] = useState(() => {
-    if (appointments.some((a) => a.date === realTodayStr)) return realTodayStr;
+    if (doctorScopedAppointments.some((a) => a.date === realTodayStr)) return realTodayStr;
     if (allDatesWithApts.length > 0) return allDatesWithApts[0];
     return realTodayStr;
   });
@@ -137,15 +142,15 @@ export default function Dashboard({
 
   // Dynamic modality distribution calculated from real appointments
   const modalityStats = useMemo(() => {
-    if (!appointments || appointments.length === 0) return [];
+    if (!doctorScopedAppointments || doctorScopedAppointments.length === 0) return [];
 
     const counts = {};
-    appointments.forEach((apt) => {
+    doctorScopedAppointments.forEach((apt) => {
       const modality = apt.type || apt.therapyType || 'Atendimento Geral';
       counts[modality] = (counts[modality] || 0) + 1;
     });
 
-    const total = appointments.length;
+    const total = doctorScopedAppointments.length;
     const colors = ['#0284c7', '#9333ea', '#d97706', '#059669', '#e11d48', '#4f46e5'];
 
     return Object.entries(counts)
@@ -159,7 +164,7 @@ export default function Dashboard({
         };
       })
       .sort((a, b) => b.percentage - a.percentage);
-  }, [appointments]);
+  }, [doctorScopedAppointments]);
 
   const handleCompleteWithCelebration = (aptId) => {
     onUpdateAppointmentStatus(aptId, 'completed');
@@ -344,7 +349,7 @@ export default function Dashboard({
                       Dias c/ escala:
                     </span>
                     {allDatesWithApts.slice(0, 7).map((dStr) => {
-                      const countInDate = appointments.filter((a) => a.date === dStr).length;
+                      const countInDate = doctorScopedAppointments.filter((a) => a.date === dStr).length;
                       const isCur = selectedDate === dStr;
                       const [yr, mo, dy] = dStr.split('-');
                       return (

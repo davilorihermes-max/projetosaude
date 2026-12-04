@@ -20,6 +20,7 @@ export default function NewAppointmentModal({
   onClose,
   patients = [],
   doctors = [],
+  lockDoctor = false,
   onSaveAppointment,
   initialPatientId = null,
   initialDoctorId = null,
@@ -342,7 +343,10 @@ export default function NewAppointmentModal({
                 <select
                   className="form-select"
                   value={doctorId}
-                  onChange={(e) => setDoctorId(e.target.value)}
+                  onChange={(e) => {
+                    if (!lockDoctor) setDoctorId(e.target.value);
+                  }}
+                  disabled={lockDoctor}
                   required
                 >
                   {uniqueDoctors.length === 0 ? (

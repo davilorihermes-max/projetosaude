@@ -9,6 +9,8 @@ export default function Header({
   setSearchQuery,
   selectedDoctorId,
   setSelectedDoctorId,
+  isTherapistRestricted = false,
+  activeDoctor = null,
   doctors = [],
   onOpenNewAppointment,
   onOpenNewPatient,
@@ -27,9 +29,14 @@ export default function Header({
           <input
             type="text"
             className="search-input"
-            placeholder="Buscar por paciente, endereço residencial, CPF ou bairro..."
+            placeholder={
+              isTherapistRestricted
+                ? 'Buscar entre seus pacientes, endereço ou bairro...'
+                : 'Buscar por paciente, endereço residencial, CPF ou bairro...'
+            }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            disabled={!currentUser}
           />
           {searchQuery && (
             <button
@@ -76,27 +83,49 @@ export default function Header({
           </span>
         </button>
 
-        <div className="doctor-select-wrapper">
-          <UserCheck size={16} color="var(--primary)" />
-          <span className="doctor-select-label">Profissional em Rota:</span>
-          <select
-            className="doctor-select"
-            value={selectedDoctorId}
-            onChange={(e) => setSelectedDoctorId(e.target.value)}
-          >
-            <option value="all">Toda a Equipe Multidisciplinar</option>
-            {doctors
-              .filter((doc, idx, arr) => {
-                const key = doc.email ? doc.email.toLowerCase().trim() : doc.id;
-                return arr.findIndex((d) => (d.email ? d.email.toLowerCase().trim() : d.id) === key) === idx;
-              })
-              .map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  {doc.name} • {doc.profession || 'Especialista'} ({doc.councilNumber || doc.crm || doc.specialty})
-                </option>
-              ))}
-          </select>
-        </div>
+        {currentUser && (
+          isTherapistRestricted ? (
+            <div
+              className="doctor-select-wrapper"
+              title="Visualização restrita aos seus pacientes e à sua própria rota"
+            >
+              <ShieldCheck size={16} color="var(--primary)" />
+              <span className="doctor-select-label">Meus Pacientes:</span>
+              <span
+                style={{
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  color: 'var(--text-headline)',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {activeDoctor?.name || currentUser?.name || 'Terapeuta'}
+              </span>
+            </div>
+          ) : (
+            <div className="doctor-select-wrapper">
+              <UserCheck size={16} color="var(--primary)" />
+              <span className="doctor-select-label">Profissional em Rota:</span>
+              <select
+                className="doctor-select"
+                value={selectedDoctorId}
+                onChange={(e) => setSelectedDoctorId(e.target.value)}
+              >
+                <option value="all">Toda a Equipe Multidisciplinar</option>
+                {doctors
+                  .filter((doc, idx, arr) => {
+                    const key = doc.email ? doc.email.toLowerCase().trim() : doc.id;
+                    return arr.findIndex((d) => (d.email ? d.email.toLowerCase().trim() : d.id) === key) === idx;
+                  })
+                  .map((doc) => (
+                    <option key={doc.id} value={doc.id}>
+                      {doc.name} • {doc.profession || 'Especialista'} ({doc.councilNumber || doc.crm || doc.specialty})
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )
+        )}
 
         <button
           className="btn-icon notifications-btn"
@@ -107,25 +136,27 @@ export default function Header({
           {unreadCount > 0 && <span className="notification-badge">{unreadCount}</span>}
         </button>
 
-        <div className="action-buttons">
-          {onOpenNewProfessional && (
-            <button className="btn btn-secondary action-btn-compact" onClick={onOpenNewProfessional} title="Cadastrar Novo Profissional de Saúde">
-              <UserCheck size={16} color="var(--primary)" />
-              <span className="btn-label-desktop">Novo Profissional</span>
-              <span className="btn-label-mobile">Profissional</span>
+        {currentUser && (
+          <div className="action-buttons">
+            {onOpenNewProfessional && (
+              <button className="btn btn-secondary action-btn-compact" onClick={onOpenNewProfessional} title="Cadastrar Novo Profissional de Saúde">
+                <UserCheck size={16} color="var(--primary)" />
+                <span className="btn-label-desktop">Novo Profissional</span>
+                <span className="btn-label-mobile">Profissional</span>
+              </button>
+            )}
+            <button className="btn btn-secondary action-btn-compact" onClick={onOpenNewPatient} title="Cadastrar Novo Paciente">
+              <UserPlus size={16} />
+              <span className="btn-label-desktop">Novo Paciente</span>
+              <span className="btn-label-mobile">Paciente</span>
             </button>
-          )}
-          <button className="btn btn-secondary action-btn-compact" onClick={onOpenNewPatient} title="Cadastrar Novo Paciente">
-            <UserPlus size={16} />
-            <span className="btn-label-desktop">Novo Paciente</span>
-            <span className="btn-label-mobile">Paciente</span>
-          </button>
-          <button className="btn btn-primary action-btn-compact" onClick={onOpenNewAppointment} title="Agendar Nova Sessão Domiciliar">
-            <CalendarPlus size={16} />
-            <span className="btn-label-desktop">Nova Sessão Domiciliar</span>
-            <span className="btn-label-mobile">Sessão</span>
-          </button>
-        </div>
+            <button className="btn btn-primary action-btn-compact" onClick={onOpenNewAppointment} title="Agendar Nova Sessão Domiciliar">
+              <CalendarPlus size={16} />
+              <span className="btn-label-desktop">Nova Sessão Domiciliar</span>
+              <span className="btn-label-mobile">Sessão</span>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

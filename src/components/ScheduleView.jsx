@@ -50,17 +50,23 @@ export default function ScheduleView({
   onOpenNewAppointment,
   selectedDoctorId,
   setSelectedDoctorId,
+  isTherapistRestricted = false,
   initialSelectedDate,
   onLoadPlannedScale,
   searchQuery = ''
 }) {
+  const doctorScopedAppointments = React.useMemo(() => {
+    if (!selectedDoctorId || selectedDoctorId === 'all') return appointments;
+    return appointments.filter((a) => a.doctorId === selectedDoctorId);
+  }, [appointments, selectedDoctorId]);
+
   const allDatesWithApts = React.useMemo(() => {
-    return Array.from(new Set(appointments.map((a) => a.date).filter(Boolean))).sort();
-  }, [appointments]);
+    return Array.from(new Set(doctorScopedAppointments.map((a) => a.date).filter(Boolean))).sort();
+  }, [doctorScopedAppointments]);
 
   const plannedSessionsCount = React.useMemo(() => {
-    return appointments.filter((a) => a.isPlannedScale || String(a.id || '').startsWith('apt-plan-')).length;
-  }, [appointments]);
+    return doctorScopedAppointments.filter((a) => a.isPlannedScale || String(a.id || '').startsWith('apt-plan-')).length;
+  }, [doctorScopedAppointments]);
 
   const [toastMsg, setToastMsg] = useState('');
 
@@ -129,7 +135,7 @@ export default function ScheduleView({
 
   // Verifica se existem agendamentos em outras datas para orientar o usuário
   const otherDatesWithApts = Array.from(
-    new Set(appointments.map((a) => a.date).filter((d) => d && d !== selectedDate))
+    new Set(doctorScopedAppointments.map((a) => a.date).filter((d) => d && d !== selectedDate))
   ).sort();
 
   const selectedDoctorObj = doctors.find((d) => d.id === selectedDoctorId);
@@ -276,7 +282,7 @@ export default function ScheduleView({
         {selectedDoctorId !== 'all' && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
             <span>Filtrando: <strong>{selectedDoctorObj?.name || 'Profissional'}</strong></span>
-            {setSelectedDoctorId && (
+            {!isTherapistRestricted && setSelectedDoctorId && (
               <button
                 className="btn btn-secondary"
                 style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
@@ -310,7 +316,7 @@ export default function ScheduleView({
           </span>
           {allDatesWithApts.map((dStr) => {
             const isSelected = dStr === selectedDate;
-            const countForDate = appointments.filter((a) => a.date === dStr).length;
+            const countForDate = doctorScopedAppointments.filter((a) => a.date === dStr).length;
             const [y, m, d] = dStr.split('-');
             return (
               <button
@@ -395,7 +401,7 @@ export default function ScheduleView({
                 <Sparkles size={14} /> Carregar Escala Planejada
               </button>
             )}
-            {selectedDoctorId !== 'all' && setSelectedDoctorId && (
+            {!isTherapistRestricted && selectedDoctorId !== 'all' && setSelectedDoctorId && (
               <button
                 className="btn btn-secondary"
                 style={{ fontSize: '0.8rem', padding: '0.35rem 0.7rem' }}

@@ -146,8 +146,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       councilNumber,
       crm,
       latitude,
-      longitude,
-      linkToCareTeams = true
+      longitude
     } = parseResult.data;
 
     const existingUser = await prisma.user.findUnique({
@@ -191,24 +190,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       }
     });
 
-    // Se for profissional, vincula automaticamente aos pacientes existentes na clínica para compor o Care Team
-    if (user.professional && linkToCareTeams) {
-      const existingPatients = await prisma.patient.findMany({ select: { id: true } });
-      if (existingPatients.length > 0) {
-        await Promise.all(
-          existingPatients.map((p) =>
-            prisma.careTeamMember.create({
-              data: {
-                patientId: p.id,
-                professionalId: user.professional!.id,
-                role: 'SPECIALIST',
-                active: true
-              }
-            }).catch(() => null)
-          )
-        );
-      }
-    }
+    // Regra de Ouro (Care Team Restrito): novos profissionais não são vinculados automaticamente
+    // a todos os pacientes da clínica; cada paciente deve ser atribuído explicitamente ao seu Care Team.
 
     const token = app.jwt.sign({ userId: user.id, role: user.role });
 
@@ -283,14 +266,17 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     async (request, reply) => {
       const { name, specialty, councilNumber, crm, phone, baseAddress, latitude, longitude, userId, professionalId } = request.body || {};
 
-      let effectiveUserId = request.user?.userId || userId;
-      if (!effectiveUserId && professionalId) {
+      const isAdminCaller = (request.user?.role || '').toUpperCase() === 'ADMIN';
+      let effectiveUserId = request.user
+        ? (isAdminCaller ? (userId || request.user.userId) : request.user.userId)
+        : userId;
+      if (!effectiveUserId && professionalId && (!request.user || isAdminCaller)) {
         const prof = await prisma.professional.findFirst({
           where: { OR: [{ id: professionalId }, { userId: professionalId }] }
         });
         if (prof) effectiveUserId = prof.userId;
       }
-      if (!effectiveUserId) {
+      if (!effectiveUserId && !request.user) {
         const firstProf = await prisma.professional.findFirst();
         if (firstProf) effectiveUserId = firstProf.userId;
       }
@@ -325,8 +311,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           }
         });
       } else if (specialty || councilNumber || crm) {
-        // Se ainda não existir perfil profissional para o usuário, cria e vincula ao Care Team
-        const createdProf = await prisma.professional.create({
+        // Se ainda não existir perfil profissional para o usuário, cria sem vincular a pacientes de terceiros
+        await prisma.professional.create({
           data: {
             userId: effectiveUserId,
             crm: councilNumber || crm || 'CREFITO/UF 00.000',
@@ -335,23 +321,6 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             longitude: longitude ?? -40.2925
           }
         });
-
-        // Vincula aos pacientes existentes na clínica
-        const existingPatients = await prisma.patient.findMany({ select: { id: true } });
-        if (existingPatients.length > 0) {
-          await Promise.all(
-            existingPatients.map((p) =>
-              prisma.careTeamMember.create({
-                data: {
-                  patientId: p.id,
-                  professionalId: createdProf.id,
-                  role: 'SPECIALIST',
-                  active: true
-                }
-              }).catch(() => null)
-            )
-          );
-        }
       }
 
       const updatedUser = await prisma.user.findUnique({

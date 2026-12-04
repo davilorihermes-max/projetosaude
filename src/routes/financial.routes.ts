@@ -22,11 +22,21 @@ export const financialRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       // Profissionais só podem consultar seu próprio resumo, a menos que sejam ADMIN
       if (request.user.role !== 'ADMIN') {
         const pro = await prisma.professional.findFirst({
-          where: { userId: request.user.userId }
+          where: { userId: request.user.userId },
+          select: { id: true }
         });
-        if (pro) {
-          professionalId = pro.id;
+        if (!pro) {
+          return reply.status(200).send({
+            success: true,
+            summary: {
+              totalGrossAmount: 0,
+              totalSessions: 0,
+              averageTicket: 0,
+              byStatus: { DRAFT: 0, PENDING_REVIEW: 0, APPROVED: 0, PAID: 0 }
+            }
+          });
         }
+        professionalId = pro.id;
       }
 
       const summary = await FinancialService.getFinancialSummary({
@@ -65,14 +75,24 @@ export const financialRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
       // Se for profissional comum, restringe à sua própria prévia
       if (request.user.role !== 'ADMIN') {
-        // Encontra o professionalId a partir do userId
-        const { prisma } = await import('../lib/prisma.js');
         const pro = await prisma.professional.findFirst({
-          where: { userId: request.user.userId }
+          where: { userId: request.user.userId },
+          select: { id: true }
         });
-        if (pro) {
-          professionalId = pro.id;
+        if (!pro) {
+          return reply.status(200).send({
+            success: true,
+            preview: {
+              year,
+              month,
+              periodType,
+              totalSessions: 0,
+              totalGrossAmount: 0,
+              professionals: []
+            }
+          });
         }
+        professionalId = pro.id;
       }
 
       const preview = await FinancialService.previewMonthlySettlement({
@@ -156,13 +176,18 @@ export const financialRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       let professionalId = request.query.professionalId;
 
       if (request.user.role !== 'ADMIN') {
-        const { prisma } = await import('../lib/prisma.js');
         const pro = await prisma.professional.findFirst({
-          where: { userId: request.user.userId }
+          where: { userId: request.user.userId },
+          select: { id: true }
         });
-        if (pro) {
-          professionalId = pro.id;
+        if (!pro) {
+          return reply.status(200).send({
+            success: true,
+            count: 0,
+            settlements: []
+          });
         }
+        professionalId = pro.id;
       }
 
       const settlements = await FinancialService.listSettlements({
@@ -189,6 +214,19 @@ export const financialRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     async (request, reply) => {
       try {
         const settlement = await FinancialService.getSettlementById(request.params.id);
+        if (request.user.role !== 'ADMIN') {
+          const pro = await prisma.professional.findFirst({
+            where: { userId: request.user.userId },
+            select: { id: true }
+          });
+          if (!pro || settlement.professionalId !== pro.id) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado. Você só pode visualizar seus próprios fechamentos financeiros.'
+            });
+          }
+        }
         return reply.status(200).send({
           success: true,
           settlement
@@ -212,6 +250,22 @@ export const financialRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     { preHandler: [authenticate] },
     async (request, reply) => {
       try {
+        if (request.user.role !== 'ADMIN') {
+          const [pro, existingSettlement] = await Promise.all([
+            prisma.professional.findFirst({
+              where: { userId: request.user.userId },
+              select: { id: true }
+            }),
+            FinancialService.getSettlementById(request.params.id)
+          ]);
+          if (!pro || existingSettlement.professionalId !== pro.id) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado. Você só pode enviar seus próprios fechamentos para revisão.'
+            });
+          }
+        }
         const updated = await FinancialService.submitForReview(request.params.id);
         return reply.status(200).send({
           success: true,
@@ -316,8 +370,25 @@ export const financialRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     '/pricing',
     { preHandler: [authenticate] },
     async (request, reply) => {
+      let professionalId = request.query.professionalId;
+
+      if (request.user.role !== 'ADMIN') {
+        const pro = await prisma.professional.findFirst({
+          where: { userId: request.user.userId },
+          select: { id: true }
+        });
+        if (!pro) {
+          return reply.status(200).send({
+            success: true,
+            count: 0,
+            prices: []
+          });
+        }
+        professionalId = pro.id;
+      }
+
       const prices = await FinancialService.listContextualPrices({
-        professionalId: request.query.professionalId,
+        professionalId,
         patientId: request.query.patientId
       });
       return reply.status(200).send({

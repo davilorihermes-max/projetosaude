@@ -184,7 +184,7 @@ export const RegisterSchema = z
       .optional(),
     latitude: z.number().optional(),
     longitude: z.number().optional(),
-    linkToCareTeams: z.boolean().default(true)
+    linkToCareTeams: z.boolean().default(false)
   })
   .superRefine((data, ctx) => {
     // Validação cruzada entre profissão e conselho apenas se um registro específico foi informado

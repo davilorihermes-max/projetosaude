@@ -29,16 +29,21 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
 }
 
 /**
- * Middleware opcional: se houver header Authorization válido, autentica o usuário;
- * caso contrário, permite a passagem para atender operações híbridas de demonstração/nuvem.
+ * Middleware opcional: se houver header Authorization, valida o JWT estritamente (401 se inválido/expirado);
+ * caso não haja header Authorization, permite a passagem para rotas híbridas.
  */
-export async function authenticateOptional(request: FastifyRequest, _reply: FastifyReply) {
+export async function authenticateOptional(request: FastifyRequest, reply: FastifyReply) {
+  if (!request.headers.authorization) {
+    return;
+  }
   try {
-    if (request.headers.authorization) {
-      await request.jwtVerify();
-    }
+    await request.jwtVerify();
   } catch {
-    // Permite que a requisição prossiga mesmo sem token
+    return reply.status(401).send({
+      statusCode: 401,
+      error: 'Unauthorized',
+      message: 'Token de autenticação inválido ou expirado'
+    });
   }
 }
 

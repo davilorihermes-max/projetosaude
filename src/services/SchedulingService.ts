@@ -469,10 +469,12 @@ export class SchedulingService {
     demands?: PatientTherapyDemand[];
     availabilities?: ProfessionalAvailability[];
     careTeams?: CareTeamRelation[];
+    scopeProfessionalId?: string;
   }): Promise<MonthlyScaleResult> {
     const now = new Date();
     const year = params.year || now.getFullYear();
     const month = params.month || (now.getMonth() + 1);
+    const scopeProfessionalId = params.scopeProfessionalId;
 
     let demands = params.demands;
     let availabilities = params.availabilities;
@@ -481,15 +483,24 @@ export class SchedulingService {
     // Se demandas ou disponibilidades não forem fornecidas, carrega do banco de dados
     if (!demands || !availabilities || !careTeams) {
       const dbPatients = await prisma.patient.findMany({
+        where: scopeProfessionalId
+          ? {
+              OR: [
+                { careTeamMembers: { some: { professionalId: scopeProfessionalId, active: true } } },
+                { appointments: { some: { professionalId: scopeProfessionalId, status: { not: 'CANCELLED' } } } }
+              ]
+            }
+          : undefined,
         include: {
           careTeamMembers: {
-            where: { active: true },
+            where: scopeProfessionalId ? { active: true, professionalId: scopeProfessionalId } : { active: true },
             include: { professional: { include: { user: true } } }
           }
         }
       });
 
       const dbProfessionals = await prisma.professional.findMany({
+        where: scopeProfessionalId ? { id: scopeProfessionalId } : undefined,
         include: { user: true }
       });
 

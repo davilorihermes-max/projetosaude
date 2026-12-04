@@ -290,7 +290,7 @@ export default function LoginModal({
           phone: phoneToUse,
           latitude: regCoordinates.latitude,
           longitude: regCoordinates.longitude,
-          linkToCareTeams: true
+          linkToCareTeams: false
         })
       });
 

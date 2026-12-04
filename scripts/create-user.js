@@ -88,8 +88,9 @@ Parâmetros disponíveis:
     console.log(`✓ Novo usuário criado com sucesso! ID: ${user.id}`);
   }
 
-  // Se for profissional, garante vínculo aos pacientes
-  if (user.professional) {
+  // Vinculação em lote a todos os pacientes agora é opt-in (--link-all-patients) para preservar o Care Team restrito
+  const linkAllPatients = process.argv.includes('--link-all-patients');
+  if (user.professional && linkAllPatients) {
     const patients = await prisma.patient.findMany({ select: { id: true } });
     for (const patient of patients) {
       await prisma.careTeamMember.upsert({
@@ -108,7 +109,7 @@ Parâmetros disponíveis:
         }
       });
     }
-    console.log(`✓ Vinculado às equipes de cuidado (Care Team) da clínica!`);
+    console.log(`✓ Vinculado às equipes de cuidado (Care Team) da clínica (--link-all-patients)!`);
   }
 
   console.log('\n===========================================');

@@ -37,6 +37,7 @@ export interface Patient {
   coordinates: GeoLocation;
   lastVisit: string;
   avatar: string;
+  careTeamProfessionalIds?: string[];
 }
 
 export type AppointmentStatus = 'scheduled' | 'in_progress' | 'completed' | 'cancelled';

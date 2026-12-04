@@ -61,6 +61,8 @@ export default function NewPatientModal({
   onSavePatient,
   doctors = [],
   initialPatientData = null,
+  defaultCareTeamDoctorId = null,
+  lockCurrentDoctorInCareTeam = false,
   onUpdateDoctorPhone = null
 }) {
   const [name, setName] = useState('');
@@ -160,7 +162,11 @@ export default function NewPatientModal({
       }
       const initialTeam = initialPatientData.careTeamProfessionalIds ||
         initialPatientData.careTeamMembers?.map((m) => m.professionalId || m) || [];
-      setSelectedCareTeamIds(initialTeam);
+      setSelectedCareTeamIds(
+        lockCurrentDoctorInCareTeam && defaultCareTeamDoctorId
+          ? Array.from(new Set([...initialTeam, defaultCareTeamDoctorId]))
+          : initialTeam
+      );
     } else {
       setName('');
       setCpf('');
@@ -188,11 +194,11 @@ export default function NewPatientModal({
           availableWindows: createDefaultWindows('morning')
         }
       ]);
-      setSelectedCareTeamIds([]);
+      setSelectedCareTeamIds(defaultCareTeamDoctorId ? [defaultCareTeamDoctorId] : []);
     }
     setEditingDocPhoneId(null);
     setTempDocPhone('');
-  }, [initialPatientData, isOpen]);
+  }, [initialPatientData, isOpen, defaultCareTeamDoctorId, lockCurrentDoctorInCareTeam]);
 
   const triggerGeocode = async (val) => {
     if (!val || val.trim().length < 3) return;
@@ -326,8 +332,11 @@ export default function NewPatientModal({
     setDemands(demands.filter((_, idx) => idx !== index));
   };
 
-  // Alternar membro do Care Team
+  // Alternar membro do Care Team (mantém o terapeuta logado vinculado ao paciente que está criando/editando)
   const handleToggleCareTeamDoctor = (docId) => {
+    if (lockCurrentDoctorInCareTeam && defaultCareTeamDoctorId && docId === defaultCareTeamDoctorId) {
+      return;
+    }
     setSelectedCareTeamIds((prev) =>
       prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
     );

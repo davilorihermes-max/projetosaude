@@ -214,6 +214,9 @@ const WEEKDAY_SHORT = { 1: 'Seg', 2: 'Ter', 3: 'Qua', 4: 'Qui', 5: 'Sex', 6: 'S�
 export default function MonthlyScalePlannerView({
   patients = [],
   doctors = [],
+  currentUser = null,
+  isTherapistRestricted = false,
+  loggedInDoctorId = null,
   onCommitScaleToAppointments,
   onRegisterDoctorWithoutAccount,
   onNavigateToPatientsView,
@@ -222,7 +225,9 @@ export default function MonthlyScalePlannerView({
   const [selectedMonth, setSelectedMonth] = useState(() => getInitialScaleSavedData()?.selectedMonth || '2026-10');
   const [activeTab, setActiveTab] = useState('demands'); // Inicia diretamente na aba de configuração de demandas e horários
   const [isGenerating, setIsGenerating] = useState(false);
-  const [selectedDoctorFilter, setSelectedDoctorFilter] = useState('all');
+  const [selectedDoctorFilter, setSelectedDoctorFilter] = useState(
+    isTherapistRestricted && loggedInDoctorId ? loggedInDoctorId : 'all'
+  );
   const [selectedPatientFilter, setSelectedPatientFilter] = useState('all');
   const [committedSuccess, setCommittedSuccess] = useState(false);
   const [saveExplicitSuccess, setSaveExplicitSuccess] = useState(false);
@@ -269,26 +274,47 @@ export default function MonthlyScalePlannerView({
 
   // Atendimentos Fixados / Travados na Grade
   const [fixedAppointments, setFixedAppointments] = useState(() => {
+    let initialFixed = [];
     try {
       const dedicated = localStorage.getItem(FIXED_APPOINTMENTS_STORAGE_KEY);
       if (dedicated) {
         const parsed = JSON.parse(dedicated);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) initialFixed = parsed;
       }
     } catch {}
-    return getInitialScaleSavedData()?.fixedAppointments || [];
+    if (initialFixed.length === 0) {
+      initialFixed = getInitialScaleSavedData()?.fixedAppointments || [];
+    }
+    if (isTherapistRestricted) {
+      const allowedIds = new Set((patients || []).map((p) => String(p.id)));
+      return initialFixed.filter(
+        (f) =>
+          f &&
+          String(f.professionalId || '') === String(loggedInDoctorId || '') &&
+          (!f.patientId || allowedIds.has(String(f.patientId)))
+      );
+    }
+    return initialFixed;
   });
 
   // Sincroniza atendimentos fixados/travados com o backend em nuvem PostgreSQL
   useEffect(() => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
+    if (!token) return;
+    const authHeaders = { Authorization: `Bearer ${token}` };
+
     const fetchCloudFixedAppointments = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/scheduler/fixed-appointments`);
+        const res = await fetch(`${API_BASE_URL}/api/scheduler/fixed-appointments`, {
+          headers: authHeaders
+        });
         if (res.ok) {
           const data = await res.json();
-          if (data.fixedAppointments && Array.isArray(data.fixedAppointments) && data.fixedAppointments.length > 0) {
+          if (data.fixedAppointments && Array.isArray(data.fixedAppointments)) {
             setFixedAppointments(data.fixedAppointments);
-            localStorage.setItem(FIXED_APPOINTMENTS_STORAGE_KEY, JSON.stringify(data.fixedAppointments));
+            if (!isTherapistRestricted) {
+              localStorage.setItem(FIXED_APPOINTMENTS_STORAGE_KEY, JSON.stringify(data.fixedAppointments));
+            }
           }
         }
       } catch (err) {
@@ -299,22 +325,41 @@ export default function MonthlyScalePlannerView({
 
     const fetchCloudScaleState = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/scheduler/cloud-state/monthly_scale_state`);
+        const res = await fetch(`${API_BASE_URL}/api/scheduler/cloud-state/monthly_scale_state`, {
+          headers: authHeaders
+        });
         if (res.ok) {
           const data = await res.json();
           if (data && data.value) {
             const val = data.value;
             if (val.selectedMonth) setSelectedMonth(val.selectedMonth);
-            if (Array.isArray(val.patientsWithDemands) && val.patientsWithDemands.length > 0) {
-              setPatientsWithDemands(val.patientsWithDemands);
+            if (Array.isArray(val.patientsWithDemands)) {
+              if (isTherapistRestricted) {
+                const allowedIds = new Set((patients || []).map((p) => String(p.id)));
+                setPatientsWithDemands(
+                  val.patientsWithDemands.filter((p) => allowedIds.has(String(p.patientId || p.id)))
+                );
+              } else if (val.patientsWithDemands.length > 0) {
+                setPatientsWithDemands(val.patientsWithDemands);
+              }
             }
             if (Array.isArray(val.professionalAvailabilities) && val.professionalAvailabilities.length > 0) {
-              setProfessionalAvailabilities(val.professionalAvailabilities);
+              if (isTherapistRestricted && loggedInDoctorId) {
+                setProfessionalAvailabilities(
+                  val.professionalAvailabilities.filter(
+                    (a) => String(a.professionalId || '') === String(loggedInDoctorId)
+                  )
+                );
+              } else {
+                setProfessionalAvailabilities(val.professionalAvailabilities);
+              }
             }
             if (val.scaleResult) {
               setScaleResult(val.scaleResult);
             }
-            localStorage.setItem(SCALE_STORAGE_KEY, JSON.stringify(val));
+            if (!isTherapistRestricted) {
+              localStorage.setItem(SCALE_STORAGE_KEY, JSON.stringify(val));
+            }
           }
         }
       } catch (err) {
@@ -322,7 +367,7 @@ export default function MonthlyScalePlannerView({
       }
     };
     fetchCloudScaleState();
-  }, []);
+  }, [currentUser, isTherapistRestricted, loggedInDoctorId]);
 
   // Modal para cadastrar atendimento fixo
   const [fixedAppointmentModalState, setFixedAppointmentModalState] = useState({
@@ -372,8 +417,14 @@ export default function MonthlyScalePlannerView({
   const [patientsWithDemands, setPatientsWithDemands] = useState(() => {
     const saved = getInitialScaleSavedData()?.patientsWithDemands || [];
     if (!saved || saved.length === 0) return [];
+    const allowedIds = isTherapistRestricted
+      ? new Set((patients || []).map((p) => String(p.id)))
+      : null;
+    const baseSaved = allowedIds
+      ? saved.filter((existing) => allowedIds.has(String(existing.patientId || existing.id)))
+      : saved;
     // Reconciliação imediata na montagem: se o paciente existe na base `patients`, atualiza endereço e coordenadas
-    return saved.map((existing) => {
+    return baseSaved.map((existing) => {
       const pId = existing.patientId || existing.id;
       const matching = (patients && patients.length > 0) ? patients.find((p) => p.id === pId) : null;
       if (!matching) {
@@ -399,14 +450,33 @@ export default function MonthlyScalePlannerView({
   });
 
   // 2. Estado Dinâmico: Profissionais com JANELAS DE HORÁRIO INDIVIDUAIS POR DIA E BLOQUEIOS
-  const [professionalAvailabilities, setProfessionalAvailabilities] = useState(() => getInitialScaleSavedData()?.professionalAvailabilities || []);
+  const [professionalAvailabilities, setProfessionalAvailabilities] = useState(() => {
+    const saved = getInitialScaleSavedData()?.professionalAvailabilities || [];
+    if (isTherapistRestricted && loggedInDoctorId) {
+      return saved.filter((a) => String(a.professionalId || '') === String(loggedInDoctorId));
+    }
+    return saved;
+  });
 
   // 3. Vínculos de Care Team (Restrição de Ouro)
-  const [careTeams, setCareTeams] = useState(() => getInitialScaleSavedData()?.careTeams || []);
+  const [careTeams, setCareTeams] = useState(() => {
+    const saved = getInitialScaleSavedData()?.careTeams || [];
+    if (isTherapistRestricted) {
+      const allowedIds = new Set((patients || []).map((p) => String(p.id)));
+      return saved.filter((c) => allowedIds.has(String(c.patientId || '')));
+    }
+    return saved;
+  });
 
   // Sincroniza dinamicamente dados atualizados de pacientes (novos cadastros, endereços, coordenadas, demandas e Care Team)
   useEffect(() => {
-    if (!patients || patients.length === 0) return;
+    if (!patients || patients.length === 0) {
+      if (isTherapistRestricted) {
+        setPatientsWithDemands([]);
+        setCareTeams([]);
+      }
+      return;
+    }
 
     // 1. Sincroniza vínculos de Care Team a partir dos dados do cadastro de pacientes
     setCareTeams((prevCareTeams) => {
@@ -479,7 +549,7 @@ export default function MonthlyScalePlannerView({
           patientId: pat.id,
           professionalIds: pat.careTeamProfessionalIds ||
             pat.careTeamMembers?.map((m) => m.professionalId || m) ||
-            doctors.map((d) => d.id)
+            (isTherapistRestricted && loggedInDoctorId ? [loggedInDoctorId] : [])
         }));
 
         setCareTeams(initialCareTeams);
@@ -488,7 +558,16 @@ export default function MonthlyScalePlannerView({
 
       // Se já existem pacientes na escala, sincroniza alterações e inclui novos pacientes cadastrados
       let hasChanges = false;
-      const updatedList = prevList.map((existing) => {
+      const allowedPatientIds = isTherapistRestricted
+        ? new Set(patients.map((p) => String(p.id)))
+        : null;
+      const scopedPrevList = allowedPatientIds
+        ? prevList.filter((existing) => allowedPatientIds.has(String(existing.patientId || existing.id)))
+        : prevList;
+      if (scopedPrevList.length !== prevList.length) {
+        hasChanges = true;
+      }
+      const updatedList = scopedPrevList.map((existing) => {
         const pId = existing.patientId || existing.id;
         const matching = patients.find((p) => p.id === pId);
         if (!matching) {
@@ -1096,9 +1175,13 @@ export default function MonthlyScalePlannerView({
     runGeneration(patientsWithDemands, professionalAvailabilities, careTeams, nextFixed);
 
     // Persiste na nuvem Neon PostgreSQL
+    const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
     fetch(`${API_BASE_URL}/api/scheduler/fixed-appointments`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify({ fixedAppointment: newFix })
     }).catch((err) => console.warn('Erro ao salvar atendimento fixado na nuvem:', err));
   };
@@ -1112,8 +1195,10 @@ export default function MonthlyScalePlannerView({
     runGeneration(patientsWithDemands, professionalAvailabilities, careTeams, nextFixed);
 
     // Persiste remoção na nuvem Neon PostgreSQL
+    const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
     fetch(`${API_BASE_URL}/api/scheduler/fixed-appointments/${fixId}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
     }).catch((err) => console.warn('Erro ao remover atendimento fixado na nuvem:', err));
   };
 
@@ -1511,12 +1596,18 @@ export default function MonthlyScalePlannerView({
 
       localStorage.setItem(SCALE_STORAGE_KEY, JSON.stringify(scalePayload));
 
-      // Persistência em nuvem PostgreSQL para sincronização entre computadores e dispositivos móveis
-      fetch(`${API_BASE_URL}/api/scheduler/cloud-state/monthly_scale_state`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value: scalePayload })
-      }).catch((e) => console.warn('Erro ao salvar escala na nuvem:', e));
+      // Apenas administradores sobrescrevem o estado global da escala mensal da clínica na nuvem
+      if (!isTherapistRestricted) {
+        const token = typeof window !== 'undefined' ? localStorage.getItem('omnihome_jwt') : null;
+        fetch(`${API_BASE_URL}/api/scheduler/cloud-state/monthly_scale_state`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          },
+          body: JSON.stringify({ value: scalePayload })
+        }).catch((e) => console.warn('Erro ao salvar escala na nuvem:', e));
+      }
 
       // Sincroniza imediatamente com a agenda e rota do dia se houver sessões planejadas
       if (scaleResult && scaleResult.plannedSessions && scaleResult.plannedSessions.length > 0 && onCommitScaleToAppointments) {
@@ -1994,25 +2085,27 @@ export default function MonthlyScalePlannerView({
             </div>
 
             <div className="calendar-filters">
-              <select
-                className="filter-select"
-                value={selectedDoctorFilter}
-                onChange={(e) => setSelectedDoctorFilter(e.target.value)}
-              >
-                <option value="all">Todos os Profissionais</option>
-                {professionalAvailabilities.map((p) => (
-                  <option key={p.professionalId} value={p.professionalId}>
-                    {p.professionalName} ({p.specialty ? p.specialty.split(' ')[0] : 'Geral'})
-                  </option>
-                ))}
-              </select>
+              {!isTherapistRestricted && (
+                <select
+                  className="filter-select"
+                  value={selectedDoctorFilter}
+                  onChange={(e) => setSelectedDoctorFilter(e.target.value)}
+                >
+                  <option value="all">Todos os Profissionais</option>
+                  {professionalAvailabilities.map((p) => (
+                    <option key={p.professionalId} value={p.professionalId}>
+                      {p.professionalName} ({p.specialty ? p.specialty.split(' ')[0] : 'Geral'})
+                    </option>
+                  ))}
+                </select>
+              )}
 
               <select
                 className="filter-select"
                 value={selectedPatientFilter}
                 onChange={(e) => setSelectedPatientFilter(e.target.value)}
               >
-                <option value="all">Todos os Pacientes</option>
+                <option value="all">{isTherapistRestricted ? 'Todos os Meus Pacientes' : 'Todos os Pacientes'}</option>
                 {patientsWithDemands.map((p) => (
                   <option key={p.patientId} value={p.patientId}>
                     {p.patientName}

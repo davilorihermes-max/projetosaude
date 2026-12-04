@@ -27,7 +27,18 @@ const KEYS = {
   ACTIVE_ROLE: '@omnisaude_role',
   ACTIVE_PROFESSIONAL: '@omnisaude_prof',
   DARK_MODE: '@omnisaude_darkmode',
+  AUTH_TOKEN: '@omnisaude_jwt',
 };
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const token = await AsyncStorage.getItem(KEYS.AUTH_TOKEN);
+    if (token) {
+      return { Authorization: `Bearer ${token}` };
+    }
+  } catch {}
+  return {};
+}
 
 export class AppStorage {
   static async getProfessionals(): Promise<Professional[]> {
@@ -67,10 +78,11 @@ export class AppStorage {
 
   static async getPatients(): Promise<Patient[]> {
     try {
-      const res = await fetch(`${CLOUD_API_URL}/api/scheduler/patients`);
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${CLOUD_API_URL}/api/scheduler/patients`, { headers });
       if (res.ok) {
         const json = await res.json();
-        if (Array.isArray(json.patients) && json.patients.length > 0) {
+        if (Array.isArray(json.patients)) {
           const mapped: Patient[] = json.patients.map((p: any) => ({
             id: p.id,
             name: p.name,
@@ -92,6 +104,9 @@ export class AppStorage {
             },
             lastVisit: 'Sincronizado',
             avatar: '',
+            careTeamProfessionalIds: Array.isArray(p.careTeamMembers)
+              ? p.careTeamMembers.map((m: any) => m.professionalId).filter(Boolean)
+              : [],
           }));
           await AsyncStorage.setItem(KEYS.PATIENTS, JSON.stringify(mapped));
           return mapped;
@@ -102,18 +117,19 @@ export class AppStorage {
     }
     try {
       const data = await AsyncStorage.getItem(KEYS.PATIENTS);
-      return data ? JSON.parse(data) : PATIENTS;
+      return data ? JSON.parse(data) : [];
     } catch {
-      return PATIENTS;
+      return [];
     }
   }
 
   static async getAppointments(patientsList?: Patient[]): Promise<Appointment[]> {
     try {
-      const res = await fetch(`${CLOUD_API_URL}/api/scheduler/schedule`);
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${CLOUD_API_URL}/api/scheduler/schedule`, { headers });
       if (res.ok) {
         const json = await res.json();
-        if (Array.isArray(json.appointments) && json.appointments.length > 0) {
+        if (Array.isArray(json.appointments)) {
           const pats = patientsList || (await this.getPatients());
           const patMap = new Map(pats.map((p) => [p.id, p]));
           let prevCoords = { latitude: -20.3012, longitude: -40.2925 };
