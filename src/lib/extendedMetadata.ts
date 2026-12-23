@@ -3,6 +3,7 @@ import { prisma } from './prisma.js';
 
 const PATIENTS_META_KEY = 'patients_extended_metadata';
 const PROFESSIONALS_META_KEY = 'professionals_extended_metadata';
+const SECRETARY_DELEGATIONS_KEY = 'secretary_delegations_metadata';
 
 export interface PatientExtendedMeta {
   caregiver?: string;
@@ -108,4 +109,47 @@ export async function upsertProfessionalExtendedMeta(
   } catch {}
 
   return merged;
+}
+
+export async function getSecretaryDelegationsMap(): Promise<Record<string, string[]>> {
+  try {
+    const config = await prisma.scalePlannerConfig.findUnique({
+      where: { key: SECRETARY_DELEGATIONS_KEY }
+    });
+    if (config && config.value) {
+      const parsed = JSON.parse(config.value);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const result: Record<string, string[]> = {};
+        for (const [userId, ids] of Object.entries(parsed)) {
+          if (Array.isArray(ids)) {
+            result[userId] = Array.from(
+              new Set(ids.map((id) => String(id).trim()).filter(Boolean))
+            );
+          }
+        }
+        return result;
+      }
+    }
+  } catch {}
+  return {};
+}
+
+export async function upsertSecretaryDelegation(
+  userId: string,
+  professionalIds: string[]
+): Promise<string[]> {
+  const cleanUserId = String(userId || '').trim();
+  const cleanedIds = Array.from(
+    new Set((professionalIds || []).map((id) => String(id).trim()).filter(Boolean))
+  );
+  const map = await getSecretaryDelegationsMap();
+  map[cleanUserId] = cleanedIds;
+
+  await prisma.scalePlannerConfig.upsert({
+    where: { key: SECRETARY_DELEGATIONS_KEY },
+    create: { key: SECRETARY_DELEGATIONS_KEY, value: JSON.stringify(map) },
+    update: { value: JSON.stringify(map) }
+  });
+
+  return cleanedIds;
 }
