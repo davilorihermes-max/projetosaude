@@ -427,6 +427,8 @@
   color: var(--text-headline, #0f172a);
   resize: vertical;
   outline: none;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .voice-evo-textarea:focus {
@@ -536,6 +538,8 @@
   background: var(--bg-surface, #ffffff);
   resize: vertical;
   outline: none;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .voice-evo-input-soap:focus {
@@ -648,6 +652,8 @@
   background: #ecfdf5;
   padding: 4px 8px;
   border-radius: 6px;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .voice-evo-hist-snippet {
@@ -655,6 +661,8 @@
   font-size: 0.78rem;
   line-height: 1.35;
   color: var(--text-body, #334155);
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 @media (max-width: 640px) {
@@ -815,4 +823,51 @@
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+}
+
+.voice-evo-mic-warning {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  border-radius: var(--radius-md, 8px);
+  padding: 0.65rem 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.voice-evo-save-error {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--danger-subtle, #fef2f2);
+  border: 1px solid var(--danger-border, #fecaca);
+  color: var(--danger, #dc2626);
+  border-radius: var(--radius-md, 8px);
+  padding: 0.65rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.voice-evo-save-success {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+  border-radius: var(--radius-md, 8px);
+  padding: 0.65rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.voice-evo-save-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }

@@ -31,6 +31,15 @@ import { parseClinicalVoiceNote } from '../services/clinicalVoiceParser';
 import { ScaleAIAgent } from '../services/scale-ai-agent';
 import './VoiceEvolutionModal.css';
 
+export function formatProfessionalHeading(name) {
+  const cleaned = String(name || '').trim();
+  if (!cleaned) return 'Equipe Multidisciplinar';
+  if (/^dr\(a\)\.\s+/i.test(cleaned) || /^dra?\.\s+/i.test(cleaned)) {
+    return cleaned;
+  }
+  return `Dr(a). ${cleaned}`;
+}
+
 export default function VoiceEvolutionModal({
   isOpen,
   onClose,
@@ -42,8 +51,6 @@ export default function VoiceEvolutionModal({
   onSaveEvolution,
   initialTab = 'record'
 }) {
-  if (!isOpen || !patient) return null;
-
   // Tabs: 'record' (Nova Evolução) ou 'history' (Histórico do Paciente)
   const [activeTab, setActiveTab] = useState(initialTab || 'record');
 
@@ -55,6 +62,12 @@ export default function VoiceEvolutionModal({
   const [audioBlob, setAudioBlob] = useState(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [isSpeechSupported, setIsSpeechSupported] = useState(true);
+  const [micUnavailable, setMicUnavailable] = useState(false);
+
+  // Persistência na nuvem
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
 
   // ActiveVoice Cascade states
   const [isActiveVoice, setIsActiveVoice] = useState(false);
@@ -90,10 +103,12 @@ export default function VoiceEvolutionModal({
   const audioElementRef = useRef(null);
 
   // Filtra evoluções existentes do paciente atual
-  const patientHistory = evolutions.filter((e) => e.patientId === patient.id);
+  const patientHistory = patient ? evolutions.filter((e) => e.patientId === patient.id) : [];
 
-  // Reset do estado ao abrir modal
+  // Reset do estado e detecção proativa de disponibilidade do microfone ao abrir modal
   useEffect(() => {
+    let cancelled = false;
+
     if (isOpen) {
       setActiveTab(initialTab || 'record');
       setIsRecording(false);
@@ -109,6 +124,9 @@ export default function VoiceEvolutionModal({
       setIsTranscribingWithAI(false);
       setCascadeStep('');
       setAiEngineUsed(null);
+      setSaving(false);
+      setSaveError('');
+      setSaveSuccessMsg('');
 
       // Valores padrão de vitais
       setVitals({
@@ -122,12 +140,59 @@ export default function VoiceEvolutionModal({
       setObjective('');
       setAssessment('');
       setPlan('');
+
+      // Detecção proativa de suporte a microfone e SpeechRecognition
+      const hasMediaDevices =
+        typeof navigator !== 'undefined' &&
+        Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+      const SpeechRecognitionCtor =
+        typeof window !== 'undefined'
+          ? window.SpeechRecognition || window.webkitSpeechRecognition
+          : null;
+
+      setIsSpeechSupported(Boolean(SpeechRecognitionCtor));
+
+      if (!hasMediaDevices || !SpeechRecognitionCtor) {
+        if (!hasMediaDevices) {
+          setMicUnavailable(true);
+        } else {
+          setMicUnavailable(false);
+        }
+      } else {
+        setMicUnavailable(false);
+      }
+
+      if (hasMediaDevices) {
+        if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+          navigator.permissions
+            .query({ name: 'microphone' })
+            .then((permStatus) => {
+              if (!cancelled && permStatus.state === 'denied') {
+                setMicUnavailable(true);
+              }
+            })
+            .catch(() => {});
+        }
+        if (typeof navigator.mediaDevices.enumerateDevices === 'function') {
+          navigator.mediaDevices
+            .enumerateDevices()
+            .then((devices) => {
+              if (cancelled) return;
+              const hasMicInput = devices.some((d) => d.kind === 'audioinput');
+              if (!hasMicInput) {
+                setMicUnavailable(true);
+              }
+            })
+            .catch(() => {});
+        }
+      }
     }
 
     return () => {
+      cancelled = true;
       cleanupRecording();
     };
-  }, [isOpen, patient?.id]);
+  }, [isOpen, patient?.id, initialTab]);
 
   const cleanupRecording = () => {
     if (timerIntervalRef.current) {
@@ -313,6 +378,9 @@ export default function VoiceEvolutionModal({
     setAiEngineUsed(null);
     audioChunksRef.current = [];
 
+    let startedMedia = false;
+    let startedSpeech = false;
+
     // 1. Inicia MediaRecorder nativo para capturar o áudio real
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
@@ -344,6 +412,8 @@ export default function VoiceEvolutionModal({
         };
 
         mediaRecorder.start(250);
+        startedMedia = true;
+        setMicUnavailable(false);
 
         // 2. Web Audio API para detecção de voz ativa (ActiveVoice VAD)
         try {
@@ -373,9 +443,22 @@ export default function VoiceEvolutionModal({
         } catch (audioCtxErr) {
           console.warn('AudioContext para VAD não suportado:', audioCtxErr);
         }
+      } else {
+        setMicUnavailable(true);
       }
     } catch (err) {
       console.warn('MediaRecorder não disponível ou permissão negada:', err);
+      if (
+        err?.name === 'NotAllowedError' ||
+        err?.name === 'PermissionDeniedError' ||
+        err?.name === 'NotFoundError' ||
+        err?.name === 'DevicesNotFoundError' ||
+        !navigator.mediaDevices
+      ) {
+        setMicUnavailable(true);
+      } else {
+        setMicUnavailable(true);
+      }
     }
 
     // 3. Inicia Web Speech Recognition (Google Speech API no navegador)
@@ -398,16 +481,30 @@ export default function VoiceEvolutionModal({
 
         recognition.onerror = (event) => {
           console.warn('Erro de reconhecimento de voz:', event.error);
+          if (
+            event.error === 'not-allowed' ||
+            event.error === 'service-not-allowed' ||
+            event.error === 'audio-capture'
+          ) {
+            setMicUnavailable(true);
+          }
         };
 
         recognition.start();
         setIsSpeechSupported(true);
+        startedSpeech = true;
       } catch (err) {
         console.warn('Falha ao inicializar SpeechRecognition:', err);
         setIsSpeechSupported(false);
       }
     } else {
       setIsSpeechSupported(false);
+    }
+
+    if (!startedMedia && !startedSpeech) {
+      setMicUnavailable(true);
+      setIsRecording(false);
+      return;
     }
 
     setIsRecording(true);
@@ -513,9 +610,13 @@ export default function VoiceEvolutionModal({
     return `${m}:${s}`;
   };
 
-  // Salvar no Prontuário
-  const handleSave = () => {
-    if (!patient) return;
+  // Salvar no Prontuário (aguarda persistência na nuvem)
+  const handleSave = async () => {
+    if (!patient || saving) return;
+
+    setSaving(true);
+    setSaveError('');
+    setSaveSuccessMsg('');
 
     const now = new Date();
     const newEvolution = {
@@ -547,19 +648,37 @@ export default function VoiceEvolutionModal({
       createdAt: now.toISOString()
     };
 
-    onSaveEvolution(newEvolution);
-
     try {
-      confetti({
-        particleCount: 60,
-        spread: 60,
-        origin: { y: 0.7 }
-      });
-    } catch {}
+      const result = await onSaveEvolution(newEvolution);
+      if (result && result.success === false) {
+        setSaveError(
+          result.message || 'Não foi possível salvar a evolução na nuvem. Verifique sua conexão e tente novamente.'
+        );
+        return;
+      }
 
-    // Alterna para aba de histórico para visualização imediata da evolução gravada
-    setActiveTab('history');
+      setSaveSuccessMsg('Evolução salva e sincronizada na nuvem com sucesso!');
+
+      try {
+        confetti({
+          particleCount: 60,
+          spread: 60,
+          origin: { y: 0.7 }
+        });
+      } catch {}
+
+      // Alterna para aba de histórico para visualização imediata da evolução gravada
+      setActiveTab('history');
+    } catch (err) {
+      setSaveError(
+        err?.message || 'Erro ao conectar com o servidor. A evolução não foi salva.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
+
+  if (!isOpen || !patient) return null;
 
   return (
     <div className="voice-evo-backdrop" onClick={onClose}>
@@ -576,7 +695,7 @@ export default function VoiceEvolutionModal({
               <p className="voice-evo-sub">
                 {patient.age ? `${patient.age} anos • ` : ''}
                 {appointment?.therapyType || appointment?.type || 'Sessão Domiciliar'} •{' '}
-                {activeDoctor?.name ? `Dr(a). ${activeDoctor.name}` : 'Equipe Multidisciplinar'}
+                {formatProfessionalHeading(activeDoctor?.name || currentUser?.name)}
               </p>
             </div>
           </div>
@@ -606,6 +725,16 @@ export default function VoiceEvolutionModal({
         {/* Conteúdo da Tab de Gravação */}
         {activeTab === 'record' ? (
           <div className="voice-evo-body">
+            {/* Banner amigável quando microfone / reconhecimento está indisponível */}
+            {(micUnavailable || !isSpeechSupported) && (
+              <div className="voice-evo-mic-warning" role="status">
+                <MicOff size={18} style={{ flexShrink: 0 }} />
+                <span>
+                  Microfone indisponível — toque nos botões rápidos abaixo ou digite sua evolução SOAP normalmente.
+                </span>
+              </div>
+            )}
+
             {/* Bloco Central de Gravação de Voz */}
             <div className={`voice-evo-recorder-box ${isRecording ? 'is-recording' : ''}`}>
               {!isRecording ? (
@@ -886,12 +1015,21 @@ export default function VoiceEvolutionModal({
               </div>
             </div>
 
+            {/* Erro de persistência na nuvem */}
+            {saveError && (
+              <div className="voice-evo-save-error" role="alert">
+                <AlertCircle size={17} style={{ flexShrink: 0 }} />
+                <span>{saveError}</span>
+              </div>
+            )}
+
             {/* Ações Inferiores */}
             <div className="voice-evo-footer-actions">
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={onClose}
+                disabled={saving}
               >
                 Cancelar
               </button>
@@ -900,15 +1038,30 @@ export default function VoiceEvolutionModal({
                 type="button"
                 className="btn btn-primary voice-evo-save-btn"
                 onClick={handleSave}
+                disabled={saving}
               >
-                <CheckCircle2 size={18} /> Salvar no Prontuário
-                {appointment?.status === 'in_progress' ? ' & Concluir Sessão' : ''}
+                {saving ? (
+                  <>
+                    <Loader2 size={18} className="cascade-spin" /> Salvando na nuvem...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={18} /> Salvar no Prontuário
+                    {appointment?.status === 'in_progress' ? ' & Concluir Sessão' : ''}
+                  </>
+                )}
               </button>
             </div>
           </div>
         ) : (
           /* Aba de Histórico de Evoluções */
           <div className="voice-evo-history-body">
+            {saveSuccessMsg && (
+              <div className="voice-evo-save-success" role="status">
+                <CheckCircle2 size={17} style={{ flexShrink: 0 }} />
+                <span>{saveSuccessMsg}</span>
+              </div>
+            )}
             {patientHistory.length === 0 ? (
               <div className="voice-evo-empty-history">
                 <FileText size={40} color="var(--text-muted)" />
