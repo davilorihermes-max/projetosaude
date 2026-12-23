@@ -168,31 +168,74 @@ export default function MonthlyFinancialSettlementView({
   appointments = [],
   currentUser,
   isTherapistRestricted = false,
+  isSecretary = false,
   loggedInDoctorId = null,
   selectedDoctorId,
   setSelectedDoctorId,
   onUpdateAppointment
 }) {
-  const [selectedYear, setSelectedYear] = useState(2026);
-  const [selectedMonth, setSelectedMonth] = useState(10); // Outubro
+  const restrictToSelf = isTherapistRestricted && !isSecretary;
+  const currentYear = new Date().getFullYear();
+  const currentMonth = new Date().getMonth() + 1;
+  const [selectedYear, setSelectedYear] = useState(currentYear);
+  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [activeSubtab, setActiveSubtab] = useState('settlement'); // 'settlement' | 'pricing'
   const [selectedPatientId, setSelectedPatientId] = useState('all');
   const [consolidatedViewMode, setConsolidatedViewMode] = useState('by_patient'); // 'by_patient' | 'chronological'
   const [includeScheduled, setIncludeScheduled] = useState(false);
+
+  const selectableDoctors = useMemo(
+    () => (doctors || []).filter((d) => d && d.id !== 'all'),
+    [doctors]
+  );
+
+  const yearOptions = useMemo(() => {
+    const nowYear = new Date().getFullYear();
+    return Array.from(new Set([nowYear - 1, nowYear, nowYear + 1, selectedYear])).sort((a, b) => a - b);
+  }, [selectedYear]);
+
   const [internalDoctorId, setInternalDoctorId] = useState(() => {
-    if (isTherapistRestricted && loggedInDoctorId) return loggedInDoctorId;
+    if (restrictToSelf && loggedInDoctorId) return loggedInDoctorId;
     if (selectedDoctorId && selectedDoctorId !== 'all') return selectedDoctorId;
     if (currentUser?.professionalId) return currentUser.professionalId;
     const match = (doctors || []).find(
       (d) => d.id === currentUser?.id || d.userId === currentUser?.id || d.email === currentUser?.email
     );
     if (match) return match.id;
-    return doctors[0]?.id || 'doc-1';
+    return selectableDoctors[0]?.id || 'doc-1';
   });
 
-  const effectiveDoctorId = isTherapistRestricted
+  // Sincroniza profissional ativo com o Header quando Admin ou Secretária
+  useEffect(() => {
+    if (restrictToSelf) {
+      const targetSelfId = loggedInDoctorId || currentUser?.professionalId;
+      if (targetSelfId && targetSelfId !== internalDoctorId) {
+        setInternalDoctorId(targetSelfId);
+      }
+      return;
+    }
+
+    if (selectedDoctorId && selectedDoctorId !== 'all') {
+      const hasExactMatch = selectableDoctors.length === 0 || selectableDoctors.some((d) => d.id === selectedDoctorId);
+      if (hasExactMatch) {
+        if (internalDoctorId !== selectedDoctorId) {
+          setInternalDoctorId(selectedDoctorId);
+        }
+        return;
+      }
+    }
+
+    const isCurrentValid = selectableDoctors.some((d) => d.id === internalDoctorId);
+    if (!isCurrentValid && selectableDoctors.length > 0) {
+      setInternalDoctorId(selectableDoctors[0].id);
+    }
+  }, [restrictToSelf, loggedInDoctorId, currentUser?.professionalId, selectedDoctorId, selectableDoctors, internalDoctorId]);
+
+  const effectiveDoctorId = restrictToSelf
     ? (loggedInDoctorId || currentUser?.professionalId || internalDoctorId)
-    : (selectedDoctorId && selectedDoctorId !== 'all' ? selectedDoctorId : internalDoctorId);
+    : (selectedDoctorId && selectedDoctorId !== 'all' && (selectableDoctors.length === 0 || selectableDoctors.some((d) => d.id === selectedDoctorId))
+        ? selectedDoctorId
+        : internalDoctorId);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -415,7 +458,7 @@ export default function MonthlyFinancialSettlementView({
     const parsedSessions = proApts.map((apt) => {
       const pat = (patients || []).find((p) => p.id === apt.patientId) || {};
       const baseYm = extractYearMonthFromDateStr(apt.date || apt.scheduledTime);
-      const baseDateStr = baseYm?.cleanDateStr || '2026-10-01';
+      const baseDateStr = baseYm?.cleanDateStr || `${selectedYear}-${String(selectedMonth).padStart(2, '0')}-01`;
       const baseTimeStr =
         apt.time || (apt.scheduledTime ? apt.scheduledTime.split('T')[1]?.slice(0, 5) : '09:00');
 
@@ -640,6 +683,37 @@ export default function MonthlyFinancialSettlementView({
     }
   }, [groupedByPatient, selectedPatientId]);
 
+  // Quantidade de sessões agendadas/aguardando sem check-in no mês/ano selecionados
+  const uncheckedScheduledCount = useMemo(() => {
+    if (!activeProfessional?.id) return 0;
+    const deletedSet = new Set(deletedSessionIds || []);
+    return (appointments || []).filter((apt) => {
+      if (!apt) return false;
+      if (apt.id && deletedSet.has(apt.id)) return false;
+
+      const aptDocId = apt.doctorId || apt.professionalId;
+      if (aptDocId !== activeProfessional.id) return false;
+
+      const status = String(apt.status || '').toLowerCase();
+      if (status !== 'scheduled' && status !== 'waiting') return false;
+
+      const isCheckedIn =
+        status === 'in_progress' ||
+        status === 'completed' ||
+        status === 'attended' ||
+        Boolean(apt.checkInTime) ||
+        Boolean(apt.checkedIn);
+      if (isCheckedIn) return false;
+
+      const override = apt.id ? sessionOverrides?.[apt.id] : null;
+      const effectiveDateInput = override?.dateStr || apt.date || apt.scheduledTime;
+      const ym = extractYearMonthFromDateStr(effectiveDateInput);
+      if (!ym) return false;
+
+      return ym.month === selectedMonth && ym.year === selectedYear;
+    }).length;
+  }, [appointments, activeProfessional?.id, deletedSessionIds, sessionOverrides, selectedMonth, selectedYear]);
+
   // Totais Gerais do Mês do Profissional (contabilizando apenas sessões efetivamente realizadas/faturadas)
   const monthTotals = useMemo(() => {
     const billedSessions = settlementSessions.filter((s) => !s.isInformationalSwap && s.swapType !== 'CEDED');
@@ -663,7 +737,9 @@ export default function MonthlyFinancialSettlementView({
   const [editingSession, setEditingSession] = useState(null);
   const [isAddSessionModalOpen, setIsAddSessionModalOpen] = useState(false);
   const [newSessionPatientId, setNewSessionPatientId] = useState('');
-  const [newSessionDate, setNewSessionDate] = useState('2026-10-05');
+  const [newSessionDate, setNewSessionDate] = useState(
+    () => `${currentYear}-${String(currentMonth).padStart(2, '0')}-05`
+  );
   const [newSessionTime, setNewSessionTime] = useState('09:00');
   const [newSessionDuration, setNewSessionDuration] = useState(60);
   const [newSessionHourlyRate, setNewSessionHourlyRate] = useState(150.0);
@@ -2137,7 +2213,7 @@ export default function MonthlyFinancialSettlementView({
         </div>
 
         <div className="financial-controls">
-          {isTherapistRestricted ? (
+          {restrictToSelf ? (
             <div
               className="select-control"
               style={{
@@ -2201,9 +2277,11 @@ export default function MonthlyFinancialSettlementView({
             value={selectedYear}
             onChange={(e) => setSelectedYear(Number(e.target.value))}
           >
-            <option value={2025}>2025</option>
-            <option value={2026}>2026</option>
-            <option value={2027}>2027</option>
+            {yearOptions.map((yr) => (
+              <option key={yr} value={yr}>
+                {yr}
+              </option>
+            ))}
           </select>
 
           <button
@@ -2283,6 +2361,31 @@ export default function MonthlyFinancialSettlementView({
       {/* 1. ABA APURAÇÃO DO MÊS (POR PACIENTE) */}
       {activeSubtab === 'settlement' && (
         <>
+          {/* Banner informativo de sessões agendadas sem check-in */}
+          {!includeScheduled && uncheckedScheduledCount > 0 && (
+            <div className="unchecked-sessions-banner" role="status">
+              <div className="unchecked-sessions-content">
+                <div className="unchecked-sessions-icon" aria-hidden="true">
+                  <AlertCircle size={20} />
+                </div>
+                <p className="unchecked-sessions-text">
+                  Você tem <strong>{uncheckedScheduledCount}</strong>{' '}
+                  {uncheckedScheduledCount === 1 ? 'sessão agendada' : 'sessões agendadas'} em{' '}
+                  <strong>{MONTH_NAMES[selectedMonth - 1]}/{selectedYear}</strong> que ainda não{' '}
+                  {uncheckedScheduledCount === 1 ? 'teve' : 'tiveram'} check-in — por isso não{' '}
+                  {uncheckedScheduledCount === 1 ? 'aparece' : 'aparecem'} no total abaixo.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="unchecked-sessions-btn"
+                onClick={() => setIncludeScheduled(true)}
+              >
+                Conferir e incluir na prévia
+              </button>
+            </div>
+          )}
+
           {/* KPI Cards do Profissional */}
           <div className="kpi-grid">
             <div className="kpi-card highlight">
