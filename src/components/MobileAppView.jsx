@@ -20,10 +20,12 @@ import {
   Mic,
   FileText,
   Phone,
-  MessageCircle
+  MessageCircle,
+  CalendarClock
 } from 'lucide-react';
 import Avatar from './Avatar';
 import './MobileAppView.css';
+import { getAppointmentOrigin } from '../lib/appointmentOrigin';
 import {
   buildWazeNavigationUrl,
   buildGoogleMapsUrl,
@@ -59,6 +61,7 @@ export default function MobileAppView({
   onOpenVoiceEvolution,
   onUpdateAppointmentStatus,
   onOpenNewAppointment,
+  onRescheduleAppointment,
   onOpenLoginModal,
   onSwitchToDesktop,
   onLoadPlannedScale
@@ -375,12 +378,41 @@ export default function MobileAppView({
                 {/* Card do Atendimento */}
                 <div className={`mob-session-card ${isInProgress ? 'is-active' : ''} ${isCompleted ? 'is-completed' : ''}`}>
                   {/* Topo do Card */}
-                  <div className="mob-card-header">
+                  <div className="mob-card-header" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
                     <div className="mob-time-badge">
                       <Clock size={13} />
                       <span>{apt.time} - {endTime}</span>
                     </div>
-                    {getStatusBadge(apt.status)}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                      {getAppointmentOrigin(apt) === 'scale' ? (
+                        <span
+                          className="mob-badge"
+                          style={{
+                            background: 'rgba(13, 148, 136, 0.12)',
+                            color: '#0f766e',
+                            border: '1px solid rgba(13, 148, 136, 0.35)',
+                            fontWeight: 700,
+                            fontSize: '0.68rem'
+                          }}
+                        >
+                          Escala Clínica
+                        </span>
+                      ) : (
+                        <span
+                          className="mob-badge"
+                          style={{
+                            background: 'rgba(245, 158, 11, 0.14)',
+                            color: '#b45309',
+                            border: '1px solid rgba(245, 158, 11, 0.38)',
+                            fontWeight: 700,
+                            fontSize: '0.68rem'
+                          }}
+                        >
+                          Avulso
+                        </span>
+                      )}
+                      {getStatusBadge(apt.status)}
+                    </div>
                   </div>
 
                   {/* Dados do Paciente */}
@@ -525,11 +557,11 @@ export default function MobileAppView({
                   {/* Ações de Check-in Simplificado e Evolução por Voz */}
                   <div className="mob-actions-row" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', width: '100%' }}>
                     {/* Badge se já possui evolução gravada */}
-                    {aptEvolution && (
+                    {onOpenVoiceEvolution && aptEvolution && (
                       <button
                         type="button"
                         className="mob-evo-done-tag"
-                        onClick={() => onOpenVoiceEvolution && onOpenVoiceEvolution(apt)}
+                        onClick={() => onOpenVoiceEvolution(apt)}
                         title="Ver evolução e áudio registrado"
                       >
                         <CheckCircle2 size={14} color="#059669" />
@@ -538,23 +570,43 @@ export default function MobileAppView({
                     )}
 
                     {apt.status !== 'in_progress' && apt.status !== 'completed' ? (
-                      <div style={{ display: 'flex', gap: '0.45rem', width: '100%' }}>
-                        <button
-                          type="button"
-                          className="mob-btn-action mob-btn-checkin"
-                          style={{ flex: 1 }}
-                          onClick={() => onUpdateAppointmentStatus(apt.id, 'in_progress')}
-                        >
-                          <CheckCircle2 size={16} /> Fazer Check-in
-                        </button>
-                        {onOpenVoiceEvolution && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', width: '100%' }}>
+                        <div style={{ display: 'flex', gap: '0.45rem', width: '100%' }}>
                           <button
                             type="button"
-                            className="mob-btn-action mob-btn-voice-evo"
+                            className="mob-btn-action mob-btn-checkin"
                             style={{ flex: 1 }}
-                            onClick={() => onOpenVoiceEvolution(apt)}
+                            onClick={() => onUpdateAppointmentStatus(apt.id, 'in_progress')}
                           >
-                            <Mic size={15} /> Gravar Áudio
+                            <CheckCircle2 size={16} /> Fazer Check-in
+                          </button>
+                          {onOpenVoiceEvolution && (
+                            <button
+                              type="button"
+                              className="mob-btn-action mob-btn-voice-evo"
+                              style={{ flex: 1 }}
+                              onClick={() => onOpenVoiceEvolution(apt)}
+                            >
+                              <Mic size={15} /> Gravar Áudio
+                            </button>
+                          )}
+                        </div>
+                        {onRescheduleAppointment && apt.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{
+                              width: '100%',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '0.35rem',
+                              fontSize: '0.8rem',
+                              padding: '0.45rem 0.75rem'
+                            }}
+                            onClick={() => onRescheduleAppointment(apt)}
+                          >
+                            <CalendarClock size={14} /> Remarcar
                           </button>
                         )}
                       </div>
@@ -572,6 +624,25 @@ export default function MobileAppView({
                             onClick={() => onOpenVoiceEvolution(apt)}
                           >
                             <Mic size={18} /> Gravar Evolução por Voz & Concluir
+                          </button>
+                        )}
+
+                        {onRescheduleAppointment && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{
+                              width: '100%',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '0.35rem',
+                              fontSize: '0.8rem',
+                              padding: '0.45rem 0.75rem'
+                            }}
+                            onClick={() => onRescheduleAppointment(apt)}
+                          >
+                            <CalendarClock size={14} /> Remarcar
                           </button>
                         )}
 

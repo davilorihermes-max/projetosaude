@@ -25,9 +25,11 @@ export default function Sidebar({
   waitingCount = 0,
   doctor,
   currentUser,
+  isSecretary = false,
   onOpenLoginModal,
   onOpenProfileModal
 }) {
+  const isSecretaryRole = isSecretary || (currentUser?.role || '').toUpperCase() === 'SECRETARY';
   const navItems = [
     { id: 'dashboard', label: 'Rota do Dia', icon: LayoutDashboard },
     { id: 'schedule', label: 'Agenda & Deslocamento', icon: CalendarDays, badge: waitingCount > 0 ? `${waitingCount} a realizar` : null },
@@ -105,7 +107,11 @@ export default function Sidebar({
               <span className="profile-role" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--success)' }}></span>
                 {currentUser
-                  ? (currentUser.role === 'ADMIN' ? 'Administrador' : (doctor?.profession || 'Profissional de Saúde'))
+                  ? (isSecretaryRole
+                      ? 'Secretária Operacional'
+                      : currentUser.role === 'ADMIN'
+                      ? 'Administrador'
+                      : (doctor?.profession || 'Profissional de Saúde'))
                   : `${doctor?.profession || 'Profissional'} • ${doctor?.councilNumber || doctor?.crm || 'Registro Ativo'}`}
               </span>
             </div>

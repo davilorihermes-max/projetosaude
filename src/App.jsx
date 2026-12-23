@@ -37,6 +37,7 @@ import {
   filterAppointmentsForProfessional,
   filterEvolutionsForPatients
 } from './lib/patientAccess';
+import { getAppointmentOrigin } from './lib/appointmentOrigin';
 
 export default function App() {
   // Theme state
@@ -168,7 +169,8 @@ export default function App() {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
           const cleaned = parsed.filter((p) => !isMockPatient(p));
-          if (isTherapistRestrictedUser(savedUser)) {
+          const savedIsSecretary = (savedUser?.role || '').toUpperCase() === 'SECRETARY';
+          if (isTherapistRestrictedUser(savedUser) && !savedIsSecretary) {
             const savedDocs = (() => {
               try { return JSON.parse(localStorage.getItem('omnihome_doctors_v3') || '[]'); } catch { return []; }
             })();
@@ -214,7 +216,8 @@ export default function App() {
       } catch {}
     }
 
-    if (isTherapistRestrictedUser(savedUser)) {
+    const savedIsSecretary = (savedUser?.role || '').toUpperCase() === 'SECRETARY';
+    if (isTherapistRestrictedUser(savedUser) && !savedIsSecretary) {
       const savedDocs = (() => {
         try { return JSON.parse(localStorage.getItem('omnihome_doctors_v3') || '[]'); } catch { return []; }
       })();
@@ -250,6 +253,7 @@ export default function App() {
 
   // Modals state
   const [isAppointmentModalOpen, setIsAppointmentModalOpen] = useState(false);
+  const [reschedulingAppointment, setReschedulingAppointment] = useState(null);
   const [modalInitialPatientId, setModalInitialPatientId] = useState(null);
   const [modalInitialTime, setModalInitialTime] = useState('09:00');
   const [modalInitialDate, setModalInitialDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -274,8 +278,10 @@ export default function App() {
   const [voiceEvoAppointment, setVoiceEvoAppointment] = useState(null);
 
   useEffect(() => {
+    const roleUpper = (currentUser?.role || '').toUpperCase();
+    if (!currentUser || roleUpper === 'SECRETARY') return;
     localStorage.setItem('omnihome_evolutions_v3', JSON.stringify(evolutions));
-  }, [evolutions]);
+  }, [evolutions, currentUser]);
 
   const [isPatientModalOpen, setIsPatientModalOpen] = useState(false);
   const [isProfessionalModalOpen, setIsProfessionalModalOpen] = useState(false);
@@ -364,12 +370,24 @@ export default function App() {
     verifyCloudProfile();
   }, []);
 
-  // Sincroniza profissionais cadastrados no backend Fastify/Prisma
+  // Sincroniza profissionais cadastrados no backend Fastify/Prisma (exige JWT)
   useEffect(() => {
+    const token = localStorage.getItem('omnihome_jwt');
+    if (!currentUser || !token) {
+      return;
+    }
+
+    let isMounted = true;
+
     const fetchBackendProfessionals = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/scheduler/professionals`);
-        if (res.ok) {
+        const res = await fetch(`${API_BASE_URL}/api/scheduler/professionals`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.status === 401 && isMounted) {
+          return;
+        }
+        if (res.ok && isMounted) {
           const data = await res.json();
           if (data.professionals && Array.isArray(data.professionals)) {
             const mapped = data.professionals
@@ -459,7 +477,11 @@ export default function App() {
     };
 
     fetchBackendProfessionals();
-  }, []);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentUser]);
 
   // Sincroniza pacientes cadastrados no backend Fastify/Prisma (requer autenticação; terapeuta recebe APENAS seus pacientes)
   useEffect(() => {
@@ -600,13 +622,68 @@ export default function App() {
     };
   }, [currentUser]);
 
-  // Controle de papel e escopo restrito do terapeuta
+  // Controle de papel e escopo restrito do terapeuta / modo secretária
   const isAdmin = isAdminUser(currentUser);
-  const isTherapistRestricted = isTherapistRestrictedUser(currentUser);
+  const isSecretary = (currentUser?.role || '').toUpperCase() === 'SECRETARY';
+  const canAccessClinical = Boolean(currentUser) && !isSecretary;
+  const isTherapistRestricted = isTherapistRestrictedUser(currentUser) && !isSecretary;
   const loggedInProfessionalId = useMemo(
     () => resolveUserProfessionalId(currentUser, doctors),
     [currentUser, doctors]
   );
+
+  // Lista de profissionais visíveis no seletor (respeita delegação da secretária quando configurada)
+  const scopedDoctors = useMemo(() => {
+    if (
+      isSecretary &&
+      Array.isArray(currentUser?.delegatedProfessionalIds) &&
+      currentUser.delegatedProfessionalIds.length > 0
+    ) {
+      const allowedIds = new Set(currentUser.delegatedProfessionalIds.map(String));
+      return doctors.filter((d) => allowedIds.has(String(d.id)));
+    }
+    return doctors;
+  }, [doctors, isSecretary, currentUser]);
+
+  // Sincroniza e hidrata evoluções clínicas persistidas no PostgreSQL (bloqueado para secretária por LGPD)
+  useEffect(() => {
+    if (!currentUser || !canAccessClinical) {
+      return;
+    }
+
+    const token = localStorage.getItem('omnihome_jwt');
+    if (!token) return;
+
+    let isMounted = true;
+
+    const fetchBackendEvolutions = async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/scheduler/evolutions`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+
+        if (res.status === 403 || res.status === 401) {
+          return;
+        }
+
+        if (res.ok && isMounted) {
+          const data = await res.json();
+          if (Array.isArray(data.evolutions)) {
+            setEvolutions(data.evolutions);
+            localStorage.setItem('omnihome_evolutions_v3', JSON.stringify(data.evolutions));
+          }
+        }
+      } catch (err) {
+        console.warn('Sincronização de evoluções clínicas ignorada (mantendo cache local seguro):', err);
+      }
+    };
+
+    fetchBackendEvolutions();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentUser, canAccessClinical]);
 
   // Sincroniza agendamentos do backend Prisma (Cross-Device: requer autenticação e respeita escopo do terapeuta)
   useEffect(() => {
@@ -649,7 +726,7 @@ export default function App() {
                 const timeStr = dateObj.toISOString().slice(11, 16);
                 const doctorId = a.professionalId;
 
-                return {
+                const mappedApt = {
                   id: a.id,
                   patientId: a.patientId,
                   doctorId,
@@ -660,6 +737,10 @@ export default function App() {
                   address: a.patient?.address || 'Vitória - ES',
                   notes: a.notes || '',
                   status: a.status ? a.status.toLowerCase() : 'scheduled'
+                };
+                return {
+                  ...mappedApt,
+                  origin: getAppointmentOrigin(mappedApt)
                 };
               });
 
@@ -721,10 +802,19 @@ export default function App() {
       }
       return;
     }
+    if (isSecretary) {
+      if (
+        selectedDoctorId !== 'all' &&
+        !scopedDoctors.some((d) => String(d.id) === String(selectedDoctorId))
+      ) {
+        setSelectedDoctorId('all');
+      }
+      return;
+    }
     if (loggedInProfessionalId && selectedDoctorId !== loggedInProfessionalId && selectedDoctorId !== 'all') {
       setSelectedDoctorId(loggedInProfessionalId);
     }
-  }, [currentUser, isTherapistRestricted, loggedInProfessionalId, selectedDoctorId]);
+  }, [currentUser, isTherapistRestricted, isSecretary, scopedDoctors, loggedInProfessionalId, selectedDoctorId]);
 
   const effectiveSelectedDoctorId = isTherapistRestricted
     ? (loggedInProfessionalId || '')
@@ -763,12 +853,12 @@ export default function App() {
   );
 
   const visibleEvolutions = useMemo(() => {
-    if (!currentUser) return [];
+    if (!currentUser || !canAccessClinical) return [];
     if (isTherapistRestricted) {
       return filterEvolutionsForPatients(visiblePatientIdSet, evolutions);
     }
     return evolutions;
-  }, [currentUser, isTherapistRestricted, visiblePatientIdSet, evolutions]);
+  }, [currentUser, canAccessClinical, isTherapistRestricted, visiblePatientIdSet, evolutions]);
 
   // Active professional object (never null so child views never crash when doctors list is empty)
   const activeDoctor =
@@ -778,9 +868,9 @@ export default function App() {
           (currentUser
             ? {
                 id: loggedInProfessionalId || currentUser.professional?.id || currentUser.professionalId || '',
-                name: currentUser.name || 'Profissional',
-                profession: 'Fisioterapia',
-                specialty: currentUser.professional?.specialty || 'Fisioterapia Motora',
+                name: currentUser.name || (isSecretary ? 'Secretária' : 'Profissional'),
+                profession: isSecretary ? 'Secretária Operacional' : 'Fisioterapia',
+                specialty: isSecretary ? 'Operação & Escalas' : (currentUser.professional?.specialty || 'Fisioterapia Motora'),
                 councilNumber: currentUser.professional?.crm || 'Registro Ativo',
                 crm: currentUser.professional?.crm || 'Registro Ativo',
                 color: '#0d9488'
@@ -852,8 +942,10 @@ export default function App() {
 
   const handleDeleteProfessional = async (docId) => {
     try {
+      const token = localStorage.getItem('omnihome_jwt');
       const res = await fetch(`${API_BASE_URL}/api/scheduler/professionals/${docId}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (res.ok) {
         setDoctors((prev) => {
@@ -941,6 +1033,10 @@ export default function App() {
     setAppointments([]);
     setActivePatientId(null);
     setSelectedDoctorId('all');
+    setReschedulingAppointment(null);
+    setIsVoiceEvoModalOpen(false);
+    setVoiceEvoPatient(null);
+    setVoiceEvoAppointment(null);
     localStorage.removeItem('omnihome_jwt');
     localStorage.removeItem('omnihome_user_v3');
     localStorage.removeItem('omnihome_user');
@@ -1018,7 +1114,7 @@ export default function App() {
   };
 
   const handleOpenVoiceEvolution = (patientOrApt, tab = 'record') => {
-    if (!patientOrApt || !currentUser) return;
+    if (!patientOrApt || !currentUser || !canAccessClinical) return;
     setVoiceEvoInitialTab(tab || 'record');
     if (patientOrApt.patientId) {
       if (isTherapistRestricted && !visiblePatientIdSet.has(String(patientOrApt.patientId))) {
@@ -1038,23 +1134,86 @@ export default function App() {
     setIsVoiceEvoModalOpen(true);
   };
 
-  const handleSaveEvolution = (newEvo) => {
-    setEvolutions((prev) => [newEvo, ...prev]);
-
-    if (newEvo.appointmentId) {
-      handleUpdateAppointmentStatus(newEvo.appointmentId, 'completed');
+  const handleSaveEvolution = async (newEvo) => {
+    if (!canAccessClinical) {
+      const msg = 'Perfil secretária não possui permissão para registrar evoluções clínicas (LGPD).';
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}`,
+          type: 'alert',
+          title: 'Acesso Restrito',
+          description: msg,
+          time: 'Agora'
+        },
+        ...prev
+      ]);
+      return { success: false, message: msg };
     }
 
-    setNotifications((prev) => [
-      {
-        id: `notif-${Date.now()}`,
-        type: 'success',
-        title: 'Evolução por Voz Registrada',
-        description: `Evolução de ${newEvo.patientName || 'Paciente'} salva com sucesso no prontuário.`,
-        time: 'Agora'
-      },
-      ...prev
-    ]);
+    try {
+      const token = localStorage.getItem('omnihome_jwt');
+      const res = await fetch(`${API_BASE_URL}/api/scheduler/evolutions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify(newEvo)
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const errorMsg = data.message || `Falha ao salvar evolução clínica (HTTP ${res.status}).`;
+        setNotifications((prev) => [
+          {
+            id: `notif-${Date.now()}`,
+            type: 'alert',
+            title: 'Erro ao Salvar Evolução',
+            description: errorMsg,
+            time: 'Agora'
+          },
+          ...prev
+        ]);
+        return { success: false, message: errorMsg };
+      }
+
+      const savedEvo = data.evolution || newEvo;
+      setEvolutions((prev) => {
+        const filtered = prev.filter((e) => e.id !== savedEvo.id);
+        const updated = [savedEvo, ...filtered];
+        localStorage.setItem('omnihome_evolutions_v3', JSON.stringify(updated));
+        return updated;
+      });
+
+      if (savedEvo.appointmentId) {
+        handleUpdateAppointmentStatus(savedEvo.appointmentId, 'completed');
+      }
+
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}`,
+          type: 'success',
+          title: 'Evolução por Voz Registrada',
+          description: `Evolução de ${savedEvo.patientName || 'Paciente'} salva com sucesso no servidor em nuvem.`,
+          time: 'Agora'
+        },
+        ...prev
+      ]);
+      return { success: true, evolution: savedEvo };
+    } catch (err) {
+      const errorMsg = err?.message || 'Erro de conexão ao salvar evolução no servidor.';
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}`,
+          type: 'alert',
+          title: 'Erro de Conexão ao Salvar Evolução',
+          description: errorMsg,
+          time: 'Agora'
+        },
+        ...prev
+      ]);
+      return { success: false, message: errorMsg };
+    }
   };
 
   const handleOpenNewAppointment = (patientId = null, time = '09:00', date = null, duration = 45, docId = null) => {
@@ -1064,6 +1223,7 @@ export default function App() {
       return;
     }
     const defaultDate = date || new Date().toISOString().slice(0, 10);
+    setReschedulingAppointment(null);
     setModalInitialPatientId(patientId);
     setModalInitialTime(time);
     setModalInitialDate(defaultDate);
@@ -1074,15 +1234,85 @@ export default function App() {
     setIsAppointmentModalOpen(true);
   };
 
+  const handleOpenReschedule = (apt) => {
+    if (!apt) return;
+    if (!currentUser) {
+      setLoginModalTab('login');
+      setIsLoginModalOpen(true);
+      return;
+    }
+    if (isTherapistRestricted && loggedInProfessionalId && String(apt.doctorId) !== String(loggedInProfessionalId)) {
+      return;
+    }
+    setReschedulingAppointment(apt);
+    setModalInitialPatientId(apt.patientId || null);
+    setModalInitialTime(apt.time || '09:00');
+    setModalInitialDate(apt.date || new Date().toISOString().slice(0, 10));
+    setModalInitialDuration(apt.durationMinutes || 45);
+    setIsAppointmentModalOpen(true);
+  };
+
+  const handleRescheduleSuccess = (updatedApt) => {
+    if (!updatedApt) return;
+    const normalized = {
+      ...updatedApt,
+      origin: updatedApt.origin || getAppointmentOrigin(updatedApt)
+    };
+    setAppointments((prev) => {
+      const updated = prev.map((apt) => (apt.id === normalized.id ? { ...apt, ...normalized } : apt));
+      localStorage.setItem('omnihome_appointments_v3', JSON.stringify(updated));
+      return updated;
+    });
+    setReschedulingAppointment(null);
+    setNotifications((prev) => [
+      {
+        id: `notif-${Date.now()}`,
+        type: 'success',
+        title: 'Atendimento Remarcado',
+        description: `Sessão reagendada para ${normalized.date || ''} às ${normalized.time || ''}.`,
+        time: 'Agora'
+      },
+      ...prev
+    ]);
+  };
+
   const handleSaveAppointment = async (newApt) => {
+    if (!newApt) return;
+    const origin = newApt.origin || getAppointmentOrigin(newApt);
+
+    // Se o modal já persistiu o agendamento no PostgreSQL, evita duplo POST
+    if (newApt._persistedInCloud) {
+      const { _persistedInCloud: _ignored, ...cleanApt } = newApt;
+      const aptToAdd = { ...cleanApt, origin };
+      setAppointments((prev) => {
+        const filtered = prev.filter((apt) => apt.id !== aptToAdd.id);
+        const updated = [aptToAdd, ...filtered];
+        localStorage.setItem('omnihome_appointments_v3', JSON.stringify(updated));
+        return updated;
+      });
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}`,
+          type: 'success',
+          title: 'Sessão Domiciliar Agendada',
+          description: `Atendimento confirmado para ${aptToAdd.date || ''} às ${aptToAdd.time || ''}.`,
+          time: 'Agora'
+        },
+        ...prev
+      ]);
+      return;
+    }
+
+    const aptWithOrigin = { ...newApt, origin };
+
     // 1. Atualização otimista imediata na UI local
-    setAppointments((prev) => [newApt, ...prev]);
+    setAppointments((prev) => [aptWithOrigin, ...prev]);
 
     // 2. Persistência no PostgreSQL na nuvem
     try {
       const token = localStorage.getItem('omnihome_jwt');
-      const scheduledTime = newApt.date
-        ? `${newApt.date}T${newApt.time || '09:00'}:00.000Z`
+      const scheduledTime = aptWithOrigin.date
+        ? `${aptWithOrigin.date}T${aptWithOrigin.time || '09:00'}:00.000Z`
         : new Date().toISOString();
 
       const res = await fetch(`${API_BASE_URL}/api/scheduler/appointments`, {
@@ -1092,12 +1322,12 @@ export default function App() {
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
         body: JSON.stringify({
-          professionalId: newApt.doctorId,
-          patientId: newApt.patientId,
+          professionalId: aptWithOrigin.doctorId,
+          patientId: aptWithOrigin.patientId,
           scheduledTime,
-          durationMinutes: Number(newApt.durationMinutes || 45),
-          notes: newApt.notes,
-          status: newApt.status ? newApt.status.toUpperCase() : 'SCHEDULED'
+          durationMinutes: Number(aptWithOrigin.durationMinutes || 45),
+          notes: aptWithOrigin.notes,
+          status: aptWithOrigin.status ? aptWithOrigin.status.toUpperCase() : 'SCHEDULED'
         })
       });
 
@@ -1105,7 +1335,7 @@ export default function App() {
         const data = await res.json().catch(() => ({}));
         if (data.appointment?.id) {
           setAppointments((prev) =>
-            prev.map((apt) => (apt.id === newApt.id ? { ...apt, id: data.appointment.id } : apt))
+            prev.map((apt) => (apt.id === aptWithOrigin.id ? { ...apt, id: data.appointment.id } : apt))
           );
         }
       }
@@ -1133,12 +1363,16 @@ export default function App() {
     ]);
 
     try {
+      const token = localStorage.getItem('omnihome_jwt');
       const generatedEmail =
         newDoctor.email ||
         `${newDoctor.name.toLowerCase().replace(/[^a-z0-9]/g, '.').replace(/\.+/g, '.')}.${Date.now()}@equipe.omnisaude.com.br`;
       const res = await fetch(`${API_BASE_URL}/api/scheduler/professionals`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({
           name: newDoctor.name,
           email: generatedEmail,
@@ -1187,16 +1421,7 @@ export default function App() {
       }))
     };
 
-    setPatients((prev) => {
-      const exists = prev.some((p) => p.id === patientToPersist.id);
-      if (exists) {
-        return prev.map((p) => (p.id === patientToPersist.id ? patientToPersist : p));
-      }
-      return [patientToPersist, ...prev];
-    });
-    setActivePatientId(patientToPersist.id);
-
-    // Persiste no backend em nuvem com todos os dados de familiares e equipe
+    // Persiste no backend em nuvem ANTES de atualizar o estado local (evita paciente fantasma)
     try {
       const token = localStorage.getItem('omnihome_jwt');
       const res = await fetch(`${API_BASE_URL}/api/scheduler/patients`, {
@@ -1236,28 +1461,67 @@ export default function App() {
           careTeamProfessionalIds: normalizedCareTeamIds
         })
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.patient?.id) {
-          const syncedTeamIds = Array.isArray(data.patient.careTeamMembers)
-            ? data.patient.careTeamMembers.map((m) => m.professionalId).filter(Boolean)
-            : normalizedCareTeamIds;
-          setPatients((prev) =>
-            prev.map((p) =>
-              p.id === patientToPersist.id
-                ? {
-                    ...p,
-                    id: data.patient.id,
-                    careTeamProfessionalIds: syncedTeamIds,
-                    careTeamMembers: data.patient.careTeamMembers || p.careTeamMembers
-                  }
-                : p
-            )
-          );
-        }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const errorMsg = data.message || `Não foi possível salvar o paciente (HTTP ${res.status}).`;
+        setNotifications((prev) => [
+          {
+            id: `notif-${Date.now()}`,
+            type: 'alert',
+            title: 'Erro ao Salvar Paciente',
+            description: errorMsg,
+            time: 'Agora'
+          },
+          ...prev
+        ]);
+        return { success: false, message: errorMsg };
       }
+
+      const syncedTeamIds = Array.isArray(data.patient?.careTeamMembers)
+        ? data.patient.careTeamMembers.map((m) => m.professionalId).filter(Boolean)
+        : normalizedCareTeamIds;
+      const syncedPatient = {
+        ...patientToPersist,
+        ...(data.patient?.id ? { id: data.patient.id } : {}),
+        careTeamProfessionalIds: syncedTeamIds,
+        careTeamMembers: data.patient?.careTeamMembers || patientToPersist.careTeamMembers
+      };
+
+      setPatients((prev) => {
+        const exists = prev.some((p) => p.id === syncedPatient.id || p.id === patientToPersist.id);
+        const updated = exists
+          ? prev.map((p) => (p.id === syncedPatient.id || p.id === patientToPersist.id ? syncedPatient : p))
+          : [syncedPatient, ...prev];
+        localStorage.setItem('omnihome_patients_v3', JSON.stringify(updated));
+        return updated;
+      });
+      setActivePatientId(syncedPatient.id);
+
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}`,
+          type: 'success',
+          title: 'Paciente Salvo na Nuvem',
+          description: `${syncedPatient.name} foi salvo(a) com sucesso no servidor.`,
+          time: 'Agora'
+        },
+        ...prev
+      ]);
+      return { success: true, patient: syncedPatient };
     } catch (err) {
-      console.warn('Persistência do paciente no backend ignorada:', err);
+      const errorMsg = err?.message || 'Erro de conexão ao salvar paciente no servidor.';
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}`,
+          type: 'alert',
+          title: 'Erro de Conexão ao Salvar Paciente',
+          description: errorMsg,
+          time: 'Agora'
+        },
+        ...prev
+      ]);
+      return { success: false, message: errorMsg };
     }
   };
 
@@ -1315,11 +1579,12 @@ export default function App() {
   const handleLoadOrSyncPlannedScale = () => {
     if (!currentUser) return 0;
     const rawPlanned = getPlannedAppointments(visiblePatients, doctors);
-    const planned = isTherapistRestricted
+    const planned = (isTherapistRestricted
       ? filterAppointmentsForProfessional(loggedInProfessionalId, rawPlanned).filter(
           (a) => a.patientId && visiblePatientIdSet.has(String(a.patientId))
         )
-      : rawPlanned;
+      : rawPlanned
+    ).map((a) => ({ ...a, origin: getAppointmentOrigin(a) }));
     if (planned && planned.length > 0) {
       setAppointments((prev) => {
         const nonPlan = prev.filter((a) => !String(a.id || '').startsWith('apt-plan-'));
@@ -1353,9 +1618,10 @@ export default function App() {
           currentUser={currentUser}
           activeDoctor={currentUserDoctor || activeDoctor}
           evolutions={visibleEvolutions}
-          onOpenVoiceEvolution={handleOpenVoiceEvolution}
+          onOpenVoiceEvolution={canAccessClinical ? handleOpenVoiceEvolution : undefined}
           onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
           onOpenNewAppointment={handleOpenNewAppointment}
+          onRescheduleAppointment={handleOpenReschedule}
           onOpenLoginModal={() => {
             setLoginModalTab('login');
             setIsLoginModalOpen(true);
@@ -1377,6 +1643,7 @@ export default function App() {
             waitingCount={waitingCount}
             doctor={currentUserDoctor || activeDoctor}
             currentUser={currentUser}
+            isSecretary={isSecretary}
             onOpenLoginModal={() => {
               setLoginModalTab('login');
               setIsLoginModalOpen(true);
@@ -1392,8 +1659,9 @@ export default function App() {
               selectedDoctorId={effectiveSelectedDoctorId}
               setSelectedDoctorId={handleSelectDoctorId}
               isTherapistRestricted={isTherapistRestricted}
+              isSecretary={isSecretary}
               activeDoctor={activeDoctor}
-              doctors={doctors}
+              doctors={scopedDoctors}
               currentUser={currentUser}
               onOpenLoginModal={() => {
                 setLoginModalTab('login');
@@ -1481,6 +1749,7 @@ export default function App() {
                       onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
                       onOpenPatientRecord={handleOpenPatientRecord}
                       onOpenNewAppointment={() => handleOpenNewAppointment(null, '09:00', todayStr, 45, activeDoctor?.id)}
+                      onRescheduleAppointment={handleOpenReschedule}
                       onOpenNewPatient={() => {
                         setEditingPatient(null);
                         setIsPatientModalOpen(true);
@@ -1488,7 +1757,7 @@ export default function App() {
                       activeDoctor={activeDoctor}
                       searchQuery={searchQuery}
                       evolutions={visibleEvolutions}
-                      onOpenVoiceEvolution={handleOpenVoiceEvolution}
+                      onOpenVoiceEvolution={canAccessClinical ? handleOpenVoiceEvolution : undefined}
                     />
                   )}
 
@@ -1500,6 +1769,7 @@ export default function App() {
                       onUpdateAppointmentStatus={handleUpdateAppointmentStatus}
                       onOpenPatientRecord={handleOpenPatientRecord}
                       onOpenNewAppointment={handleOpenNewAppointment}
+                      onRescheduleAppointment={handleOpenReschedule}
                       selectedDoctorId={effectiveSelectedDoctorId}
                       setSelectedDoctorId={isTherapistRestricted ? undefined : handleSelectDoctorId}
                       isTherapistRestricted={isTherapistRestricted}
@@ -1507,23 +1777,25 @@ export default function App() {
                       onLoadPlannedScale={handleLoadOrSyncPlannedScale}
                       searchQuery={searchQuery}
                       evolutions={visibleEvolutions}
-                      onOpenVoiceEvolution={handleOpenVoiceEvolution}
+                      onOpenVoiceEvolution={canAccessClinical ? handleOpenVoiceEvolution : undefined}
                     />
                   )}
 
                   {activeTab === 'monthly-planner' && (
                     <MonthlyScalePlannerView
                       patients={visiblePatients}
-                      doctors={isTherapistRestricted && currentUserDoctor ? [currentUserDoctor] : doctors}
+                      doctors={isTherapistRestricted && currentUserDoctor ? [currentUserDoctor] : scopedDoctors}
                       currentUser={currentUser}
                       isTherapistRestricted={isTherapistRestricted}
+                      isSecretary={isSecretary}
                       loggedInDoctorId={loggedInProfessionalId}
                       onCommitScaleToAppointments={async (newAppointments, scaleResult) => {
-                        const scopedNewApts = isTherapistRestricted
+                        const scopedNewApts = (isTherapistRestricted
                           ? filterAppointmentsForProfessional(loggedInProfessionalId, newAppointments).filter(
                               (a) => a.patientId && visiblePatientIdSet.has(String(a.patientId))
                             )
-                          : newAppointments;
+                          : newAppointments
+                        ).map((a) => ({ ...a, origin: getAppointmentOrigin(a) }));
 
                         // 1. Atualização imediata do estado local da UI
                         setAppointments((prev) => {
@@ -1596,7 +1868,7 @@ export default function App() {
                       doctors={doctors}
                       onOpenPatientRecord={handleOpenPatientRecord}
                       evolutions={visibleEvolutions}
-                      onOpenVoiceEvolution={handleOpenVoiceEvolution}
+                      onOpenVoiceEvolution={canAccessClinical ? handleOpenVoiceEvolution : undefined}
                       onOpenNewPatient={() => {
                         setEditingPatient(null);
                         setIsPatientModalOpen(true);
@@ -1632,11 +1904,12 @@ export default function App() {
 
                   {activeTab === 'financial' && (
                     <MonthlyFinancialSettlementView
-                      doctors={doctors}
+                      doctors={scopedDoctors}
                       patients={visiblePatients}
                       appointments={visibleAppointments}
                       currentUser={currentUser}
                       isTherapistRestricted={isTherapistRestricted}
+                      isSecretary={isSecretary}
                       loggedInDoctorId={loggedInProfessionalId}
                       selectedDoctorId={effectiveSelectedDoctorId}
                       setSelectedDoctorId={isTherapistRestricted ? undefined : handleSelectDoctorId}
@@ -1666,13 +1939,23 @@ export default function App() {
       {/* Modals */}
       <NewAppointmentModal
         isOpen={isAppointmentModalOpen}
-        onClose={() => setIsAppointmentModalOpen(false)}
+        onClose={() => {
+          setIsAppointmentModalOpen(false);
+          setReschedulingAppointment(null);
+        }}
         patients={visiblePatients}
-        doctors={isTherapistRestricted && currentUserDoctor ? [currentUserDoctor] : doctors}
+        doctors={isTherapistRestricted && currentUserDoctor ? [currentUserDoctor] : scopedDoctors}
         lockDoctor={isTherapistRestricted}
         onSaveAppointment={handleSaveAppointment}
+        editingAppointment={reschedulingAppointment}
+        onRescheduleAppointment={handleRescheduleSuccess}
         initialPatientId={modalInitialPatientId}
-        initialDoctorId={effectiveSelectedDoctorId && effectiveSelectedDoctorId !== 'all' ? effectiveSelectedDoctorId : (currentUserDoctor?.id || doctors[0]?.id)}
+        initialDoctorId={
+          reschedulingAppointment?.doctorId ||
+          (effectiveSelectedDoctorId && effectiveSelectedDoctorId !== 'all'
+            ? effectiveSelectedDoctorId
+            : (currentUserDoctor?.id || scopedDoctors[0]?.id || doctors[0]?.id))
+        }
         initialTime={modalInitialTime}
         initialDate={modalInitialDate}
         initialDuration={modalInitialDuration}
@@ -1685,9 +1968,17 @@ export default function App() {
           setEditingPatient(null);
         }}
         onSavePatient={handleSavePatient}
-        doctors={doctors}
+        doctors={scopedDoctors}
         initialPatientData={editingPatient}
-        defaultCareTeamDoctorId={isTherapistRestricted ? loggedInProfessionalId : null}
+        defaultCareTeamDoctorId={
+          isTherapistRestricted
+            ? loggedInProfessionalId
+            : isSecretary
+            ? (effectiveSelectedDoctorId && effectiveSelectedDoctorId !== 'all'
+                ? effectiveSelectedDoctorId
+                : (scopedDoctors[0]?.id || null))
+            : null
+        }
         lockCurrentDoctorInCareTeam={isTherapistRestricted}
         onUpdateDoctorPhone={handleUpdateDoctorPhone}
       />
@@ -1726,7 +2017,9 @@ export default function App() {
           localStorage.setItem('omnihome_user_v3', JSON.stringify(enrichedUser));
           localStorage.setItem('omnihome_user', JSON.stringify(enrichedUser));
 
-          if (user.professional) {
+          if ((user.role || '').toUpperCase() === 'SECRETARY') {
+            setSelectedDoctorId('all');
+          } else if (user.professional) {
             setDoctors((prev) => {
               if (prev.some((d) => d.id === user.professional.id)) {
                 return prev.map((d) =>
@@ -1782,7 +2075,13 @@ export default function App() {
               id: `notif-${Date.now()}`,
               type: 'info',
               title: 'Login Realizado com Sucesso',
-              description: `Conectado como ${user.name} (${user.role === 'ADMIN' ? 'Administrador' : 'Profissional'}).`,
+              description: `Conectado como ${user.name} (${
+                (user.role || '').toUpperCase() === 'ADMIN'
+                  ? 'Administrador'
+                  : (user.role || '').toUpperCase() === 'SECRETARY'
+                  ? 'Secretária'
+                  : 'Profissional'
+              }).`,
               time: 'Agora'
             },
             ...prev
@@ -1800,7 +2099,7 @@ export default function App() {
         onLogout={handleLogout}
       />
       <VoiceEvolutionModal
-        isOpen={isVoiceEvoModalOpen}
+        isOpen={isVoiceEvoModalOpen && canAccessClinical}
         onClose={() => {
           setIsVoiceEvoModalOpen(false);
           setVoiceEvoPatient(null);
