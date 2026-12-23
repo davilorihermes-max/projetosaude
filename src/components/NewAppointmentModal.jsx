@@ -22,12 +22,15 @@ export default function NewAppointmentModal({
   doctors = [],
   lockDoctor = false,
   onSaveAppointment,
+  editingAppointment = null,
+  onRescheduleAppointment = null,
   initialPatientId = null,
   initialDoctorId = null,
   initialTime = '14:00',
   initialDate = null,
   initialDuration = 45
 }) {
+  const isEditing = Boolean(editingAppointment);
   const getTodayStr = () => new Date().toISOString().slice(0, 10);
 
   // Helper filters to prevent mock/test data contamination
@@ -95,24 +98,57 @@ export default function NewAppointmentModal({
 
   // Sync initial values when modal opens
   useEffect(() => {
-    if (isOpen) {
-      const validPatId =
-        initialPatientId && uniquePatients.some((p) => p.id === initialPatientId)
-          ? initialPatientId
-          : uniquePatients[0]?.id || '';
-      const validDocId =
-        initialDoctorId && uniqueDoctors.some((d) => d.id === initialDoctorId)
-          ? initialDoctorId
-          : uniqueDoctors[0]?.id || '';
+    if (!isOpen) return;
 
-      setPatientId(validPatId);
-      setDoctorId(validDocId);
-      if (initialTime) setTime(initialTime);
-      setDate(initialDate || getTodayStr());
-      if (initialDuration) setDurationMinutes(Number(initialDuration) || 45);
+    if (editingAppointment) {
+      const editPatId = editingAppointment.patientId || '';
+      const editDocId = editingAppointment.doctorId || editingAppointment.professionalId || '';
+      const editDate =
+        editingAppointment.date ||
+        (editingAppointment.scheduledTime
+          ? String(editingAppointment.scheduledTime).slice(0, 10)
+          : getTodayStr());
+      const editTime =
+        editingAppointment.time ||
+        (editingAppointment.scheduledTime
+          ? String(editingAppointment.scheduledTime).slice(11, 16)
+          : initialTime || '14:00');
+
+      setPatientId(editPatId);
+      setDoctorId(editDocId);
+      setDate(editDate);
+      setTime(editTime);
+      setDurationMinutes(Number(editingAppointment.durationMinutes) || 45);
+      setType(
+        editingAppointment.type ||
+          editingAppointment.therapyType ||
+          'Sessão de Fisioterapia Domiciliar'
+      );
+      setNotes(editingAppointment.notes || '');
       setSubmitError('');
+      setSaving(false);
+      return;
     }
-  }, [isOpen, initialPatientId, initialDoctorId, initialTime, initialDate, initialDuration, uniquePatients, uniqueDoctors]);
+
+    const validPatId =
+      initialPatientId && uniquePatients.some((p) => p.id === initialPatientId)
+        ? initialPatientId
+        : uniquePatients[0]?.id || '';
+    const validDocId =
+      initialDoctorId && uniqueDoctors.some((d) => d.id === initialDoctorId)
+        ? initialDoctorId
+        : uniqueDoctors[0]?.id || '';
+
+    setPatientId(validPatId);
+    setDoctorId(validDocId);
+    if (initialTime) setTime(initialTime);
+    setDate(initialDate || getTodayStr());
+    setDurationMinutes(Number(initialDuration) || 45);
+    setType('Sessão de Fisioterapia Domiciliar');
+    setNotes('');
+    setSubmitError('');
+    setSaving(false);
+  }, [isOpen, editingAppointment, initialPatientId, initialDoctorId, initialTime, initialDate, initialDuration, uniquePatients, uniqueDoctors]);
 
   // Live check with backend scheduler evaluation
   useEffect(() => {
@@ -180,7 +216,10 @@ export default function NewAppointmentModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!patientId || !doctorId || !time) return;
+    if (!patientId || !doctorId || !date || !time) {
+      setSubmitError('Preencha paciente, profissional, data e horário.');
+      return;
+    }
 
     setSaving(true);
     setSubmitError('');
@@ -189,43 +228,85 @@ export default function NewAppointmentModal({
     const proposedIso = `${date}T${time}:00.000Z`;
 
     try {
-      // 1. Persistir no banco de dados em nuvem
-      let cloudAptId = null;
-      try {
-        const res = await fetch(`${API_BASE_URL}/api/scheduler/appointments`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {})
-          },
-          body: JSON.stringify({
-            professionalId: doctorId,
-            patientId,
-            scheduledTime: proposedIso,
-            durationMinutes: Number(durationMinutes) || 45,
-            notes
-          })
-        });
+      if (isEditing) {
+        const res = await fetch(
+          `${API_BASE_URL}/api/scheduler/appointments/${editingAppointment.id}/status`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({
+              status: (editingAppointment.status || 'scheduled').toUpperCase(),
+              scheduledTime: proposedIso,
+              durationMinutes: Number(durationMinutes) || 45,
+              notes,
+              updateDetails: true
+            })
+          }
+        );
 
-        if (res.ok) {
-          const resData = await res.json().catch(() => ({}));
-          if (resData.appointment?.id) {
-            cloudAptId = resData.appointment.id;
-          }
-        } else {
-          const errorData = await res.json().catch(() => ({}));
-          if (res.status === 400 && errorData.error === 'Unviable Schedule') {
-            throw new Error(errorData.message || 'Agendamento inviável pela política da clínica.');
-          }
+        const resData = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setSubmitError(
+            resData.message || 'Não foi possível remarcar o atendimento no servidor.'
+          );
+          return;
         }
-      } catch (fetchErr) {
-        if (fetchErr.message && fetchErr.message.includes('inviável')) {
-          throw fetchErr;
+
+        const serverApt = resData.appointment || {};
+        const updatedApt = {
+          ...editingAppointment,
+          ...serverApt,
+          id: serverApt.id || editingAppointment.id,
+          patientId,
+          doctorId,
+          date,
+          time,
+          type,
+          durationMinutes: Number(durationMinutes) || 45,
+          notes,
+          status: String(serverApt.status || editingAppointment.status || 'scheduled').toLowerCase(),
+          origin: editingAppointment.origin
+        };
+
+        if (onRescheduleAppointment) {
+          onRescheduleAppointment(updatedApt);
         }
-        console.warn('Persistência imediata no backend ignorada ou em contingência:', fetchErr);
+
+        onClose();
+        return;
       }
 
-      // 2. Salvar no estado local do frontend (LocalStorage)
+      // 1. Persistir no banco de dados em nuvem (único POST)
+      const res = await fetch(`${API_BASE_URL}/api/scheduler/appointments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          professionalId: doctorId,
+          patientId,
+          scheduledTime: proposedIso,
+          durationMinutes: Number(durationMinutes) || 45,
+          notes
+        })
+      });
+
+      const resData = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setSubmitError(
+          resData.message || 'Não foi possível agendar a sessão no servidor.'
+        );
+        return;
+      }
+
+      const cloudAptId = resData.appointment?.id;
+
+      // 2. Atualizar estado local sinalizando que já foi persistido na nuvem (evita duplo POST no App.jsx)
       const newApt = {
         id: cloudAptId || `apt-${Date.now()}`,
         patientId,
@@ -236,31 +317,35 @@ export default function NewAppointmentModal({
         durationMinutes: Number(durationMinutes) || 45,
         address: selectedPatient?.address || 'Vitória - ES',
         notes,
-        status: 'scheduled'
+        status: 'scheduled',
+        origin: 'adhoc',
+        _persistedInCloud: true
       };
 
-      onSaveAppointment(newApt);
+      if (onSaveAppointment) {
+        onSaveAppointment(newApt);
+      }
 
       // Disparar confetes de celebração
-      confetti({
-        particleCount: 40,
-        spread: 60,
-        origin: { y: 0.7 }
-      });
+      try {
+        confetti({
+          particleCount: 40,
+          spread: 60,
+          origin: { y: 0.7 }
+        });
+      } catch {}
 
       onClose();
     } catch (err) {
       setSubmitError(
-        err.message?.toLowerCase().includes('fetch')
+        err?.message?.toLowerCase().includes('fetch')
           ? 'Não foi possível conectar ao servidor de agendamento.'
-          : (err.message || 'Erro ao agendar.')
+          : err?.message || (isEditing ? 'Erro ao remarcar atendimento.' : 'Erro ao agendar.')
       );
     } finally {
       setSaving(false);
     }
   };
-
-  if (!isOpen) return null;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -283,10 +368,12 @@ export default function NewAppointmentModal({
             </div>
             <div>
               <h3 className="modal-title" style={{ fontSize: '1.15rem' }}>
-                Agendar Nova Sessão Domiciliar
+                {isEditing ? 'Remarcar Atendimento' : 'Agendar Nova Sessão Domiciliar'}
               </h3>
               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Validação de rotas em tempo real & conformidade com Care Team
+                {isEditing
+                  ? 'Ajuste a nova data, horário, duração ou observações da sessão'
+                  : 'Validação de rotas em tempo real & conformidade com Care Team'}
               </span>
             </div>
           </div>
@@ -323,6 +410,7 @@ export default function NewAppointmentModal({
                 className="form-select"
                 value={patientId}
                 onChange={(e) => setPatientId(e.target.value)}
+                disabled={isEditing}
                 required
               >
                 {uniquePatients.length === 0 ? (
@@ -344,9 +432,9 @@ export default function NewAppointmentModal({
                   className="form-select"
                   value={doctorId}
                   onChange={(e) => {
-                    if (!lockDoctor) setDoctorId(e.target.value);
+                    if (!lockDoctor && !isEditing) setDoctorId(e.target.value);
                   }}
-                  disabled={lockDoctor}
+                  disabled={lockDoctor || isEditing}
                   required
                 >
                   {uniqueDoctors.length === 0 ? (
@@ -564,10 +652,10 @@ export default function NewAppointmentModal({
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={saving || viability?.viable === false}
+              disabled={saving || (!isEditing && viability?.viable === false)}
               style={{
-                opacity: viability?.viable === false ? 0.6 : 1,
-                cursor: viability?.viable === false ? 'not-allowed' : 'pointer',
+                opacity: !isEditing && viability?.viable === false ? 0.6 : 1,
+                cursor: !isEditing && viability?.viable === false ? 'not-allowed' : 'pointer',
                 fontWeight: 700,
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -576,7 +664,13 @@ export default function NewAppointmentModal({
               }}
             >
               <CalendarPlus size={16} />
-              {saving ? 'Salvando Sessão...' : 'Salvar e Agendar Sessão'}
+              {isEditing
+                ? saving
+                  ? 'Salvando Alterações...'
+                  : 'Salvar Nova Data/Horário'
+                : saving
+                ? 'Salvando Sessão...'
+                : 'Salvar e Agendar Sessão'}
             </button>
           </div>
         </form>

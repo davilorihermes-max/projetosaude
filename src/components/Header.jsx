@@ -10,6 +10,7 @@ export default function Header({
   selectedDoctorId,
   setSelectedDoctorId,
   isTherapistRestricted = false,
+  isSecretary = false,
   activeDoctor = null,
   doctors = [],
   onOpenNewAppointment,
@@ -21,6 +22,10 @@ export default function Header({
   onOpenProfileModal,
   onOpenNewProfessional
 }) {
+  const uniqueDoctors = doctors.filter((doc, idx, arr) => {
+    const key = doc.email ? doc.email.toLowerCase().trim() : doc.id;
+    return arr.findIndex((d) => (d.email ? d.email.toLowerCase().trim() : d.id) === key) === idx;
+  });
   return (
     <header className="header-container">
       <div className="header-left">
@@ -84,7 +89,27 @@ export default function Header({
         </button>
 
         {currentUser && (
-          isTherapistRestricted ? (
+          isSecretary ? (
+            <div
+              className="doctor-select-wrapper secretary-select-wrapper"
+              title="Modo Secretária: escolha em nome de qual profissional deseja operar"
+            >
+              <span className="secretary-mode-badge">Secretária</span>
+              <span className="doctor-select-label secretary-select-label">Operando em nome de:</span>
+              <select
+                className="doctor-select secretary-select"
+                value={selectedDoctorId}
+                onChange={(e) => setSelectedDoctorId(e.target.value)}
+              >
+                <option value="all">Toda a Equipe</option>
+                {uniqueDoctors.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.name} • {doc.profession || 'Especialista'} ({doc.councilNumber || doc.crm || doc.specialty})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : isTherapistRestricted ? (
             <div
               className="doctor-select-wrapper"
               title="Visualização restrita aos seus pacientes e à sua própria rota"
@@ -112,16 +137,11 @@ export default function Header({
                 onChange={(e) => setSelectedDoctorId(e.target.value)}
               >
                 <option value="all">Toda a Equipe Multidisciplinar</option>
-                {doctors
-                  .filter((doc, idx, arr) => {
-                    const key = doc.email ? doc.email.toLowerCase().trim() : doc.id;
-                    return arr.findIndex((d) => (d.email ? d.email.toLowerCase().trim() : d.id) === key) === idx;
-                  })
-                  .map((doc) => (
-                    <option key={doc.id} value={doc.id}>
-                      {doc.name} • {doc.profession || 'Especialista'} ({doc.councilNumber || doc.crm || doc.specialty})
-                    </option>
-                  ))}
+                {uniqueDoctors.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.name} • {doc.profession || 'Especialista'} ({doc.councilNumber || doc.crm || doc.specialty})
+                  </option>
+                ))}
               </select>
             </div>
           )

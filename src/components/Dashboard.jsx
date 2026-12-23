@@ -20,10 +20,12 @@ import {
   CalendarPlus,
   ChevronLeft,
   ChevronRight,
-  Mic
+  Mic,
+  CalendarClock
 } from 'lucide-react';
 import './Dashboard.css';
 import Avatar from './Avatar';
+import { getAppointmentOrigin } from '../lib/appointmentOrigin';
 import {
   buildWazeNavigationUrl,
   buildGoogleMapsUrl,
@@ -39,6 +41,7 @@ export default function Dashboard({
   onOpenNewAppointment,
   onOpenNewPatient,
   onOpenPatientRecord,
+  onRescheduleAppointment,
   activeDoctor,
   searchQuery = '',
   evolutions = [],
@@ -188,6 +191,42 @@ export default function Dashboard({
       default:
         return <span className="badge badge-scheduled"><span className="badge-dot"></span>Programada na Rota</span>;
     }
+  };
+
+  const getOriginBadge = (apt) => {
+    const origin = getAppointmentOrigin(apt);
+    if (origin === 'scale') {
+      return (
+        <span
+          className="badge"
+          style={{
+            background: 'rgba(13, 148, 136, 0.12)',
+            color: '#0f766e',
+            border: '1px solid rgba(13, 148, 136, 0.35)',
+            fontWeight: 700,
+            fontSize: '0.7rem'
+          }}
+          title="Atendimento originado da Escala Clínica planejada"
+        >
+          Escala Clínica
+        </span>
+      );
+    }
+    return (
+      <span
+        className="badge"
+        style={{
+          background: 'rgba(245, 158, 11, 0.14)',
+          color: '#b45309',
+          border: '1px solid rgba(245, 158, 11, 0.38)',
+          fontWeight: 700,
+          fontSize: '0.7rem'
+        }}
+        title="Atendimento avulso fora da escala fixa"
+      >
+        Avulso
+      </span>
+    );
   };
 
   return (
@@ -460,6 +499,7 @@ export default function Dashboard({
                                 {patient?.name}
                               </span>
                               {getStatusBadge(apt.status)}
+                              {getOriginBadge(apt)}
                             </div>
 
                             {/* Endereço Clicável -> Abre Waze direto + opção Maps */}
@@ -538,15 +578,28 @@ export default function Dashboard({
 
                         <div className="queue-actions" style={{ flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem' }}>
                           {apt.status !== 'in_progress' && apt.status !== 'completed' ? (
-                            <button
-                              className="btn btn-primary"
-                              style={{ padding: '0.45rem 0.85rem', fontSize: '0.78rem' }}
-                              onClick={() => onUpdateAppointmentStatus(apt.id, 'in_progress')}
-                            >
-                              <CheckCircle2 size={14} /> Fazer Check-in no Domicílio
-                            </button>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                              {onRescheduleAppointment && apt.status !== 'cancelled' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ padding: '0.42rem 0.7rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                  onClick={() => onRescheduleAppointment(apt)}
+                                  title="Remarcar data ou horário deste atendimento"
+                                >
+                                  <CalendarClock size={14} /> Remarcar
+                                </button>
+                              )}
+                              <button
+                                className="btn btn-primary"
+                                style={{ padding: '0.45rem 0.85rem', fontSize: '0.78rem' }}
+                                onClick={() => onUpdateAppointmentStatus(apt.id, 'in_progress')}
+                              >
+                                <CheckCircle2 size={14} /> Fazer Check-in no Domicílio
+                              </button>
+                            </div>
                           ) : apt.status === 'in_progress' ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                               <span
                                 style={{
                                   fontSize: '0.78rem',
@@ -563,6 +616,17 @@ export default function Dashboard({
                               >
                                 <CheckCircle2 size={13} color="#059669" /> Presença Confirmada
                               </span>
+                              {onRescheduleAppointment && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ padding: '0.42rem 0.7rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                  onClick={() => onRescheduleAppointment(apt)}
+                                  title="Remarcar data ou horário deste atendimento"
+                                >
+                                  <CalendarClock size={14} /> Remarcar
+                                </button>
+                              )}
                               <button
                                 className="btn btn-primary"
                                 style={{

@@ -1,5 +1,5 @@
 // src/components/MonthlyScalePlannerView.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CalendarDays,
@@ -27,7 +27,11 @@ import {
   FileText,
   Calendar as CalendarIcon,
   Edit3,
-  Bot
+  Bot,
+  ArrowRight,
+  ArrowLeft,
+  Zap,
+  Settings
 } from 'lucide-react';
 import { MonthlyScaleGenerator } from '../services/monthly-scale-generator';
 import ScaleAIChatWidget from './ScaleAIChatWidget';
@@ -41,6 +45,74 @@ import { API_BASE_URL } from '../services/apiConfig';
 // Chave para persistência da escala mensal no localStorage para não perder ao trocar de tela
 export const SCALE_STORAGE_KEY = 'omnihome_monthly_scale_state_v4';
 export const FIXED_APPOINTMENTS_STORAGE_KEY = 'omnihome_fixed_appointments_v4';
+
+const MONTH_LABELS_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+];
+
+const getCurrentYearMonth = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const parseYearMonth = (ymStr) => {
+  const fallback = getCurrentYearMonth();
+  const [yStr, mStr] = String(ymStr || fallback).split('-');
+  const year = parseInt(yStr, 10);
+  const month = parseInt(mStr, 10);
+  if (Number.isFinite(year) && Number.isFinite(month) && month >= 1 && month <= 12) {
+    return { year, month };
+  }
+  const [fy, fm] = fallback.split('-').map(Number);
+  return { year: fy, month: fm };
+};
+
+const formatYearMonthPtBr = (ymStr) => {
+  const { year, month } = parseYearMonth(ymStr);
+  return `${MONTH_LABELS_PT[month - 1]} / ${year}`;
+};
+
+const buildDynamicMonthOptions = (selectedMonth) => {
+  const now = new Date();
+  const optionsSet = new Set();
+  for (let offset = -3; offset <= 6; offset += 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+    optionsSet.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  }
+  if (selectedMonth && /^\d{4}-\d{2}$/.test(selectedMonth)) {
+    optionsSet.add(selectedMonth);
+  }
+  return Array.from(optionsSet)
+    .sort()
+    .map((value) => ({ value, label: formatYearMonthPtBr(value) }));
+};
+
+const buildPlannedAppointmentObjects = (sessions = []) =>
+  sessions.map((s) => {
+    const transitSuffix = s.transitKmFromPrevious
+      ? ` (${Number(s.transitKmFromPrevious).toFixed(1)} km da parada anterior)`
+      : '';
+    return {
+      id: `apt-plan-${s.id}`,
+      patientId: s.patientId,
+      doctorId: s.professionalId,
+      date: s.date,
+      time: s.time,
+      status: 'waiting',
+      type: 'home',
+      origin: 'scale',
+      isPlannedScale: true,
+      notes: `[ESCALA] Plano Terapêutico: ${s.therapyType}${transitSuffix}`,
+      address: s.address,
+      accessNotes: 'Sessão gerada pelo motor de escala mensal automatizada.',
+      transitTime: `${s.transitTimeMinutes || 0} min de trânsito estimado`,
+      transitTimeMinutes: s.transitTimeMinutes || 0,
+      transitKmFromPrevious: s.transitKmFromPrevious || 0,
+      durationMinutes: s.durationMinutes || 45,
+      therapyType: s.therapyType
+    };
+  });
 
 export const getInitialScaleSavedData = () => {
   try {
@@ -66,7 +138,8 @@ export const getPlannedAppointments = (patientsList = [], doctorsList = []) => {
         time: s.time,
         status: s.status || 'scheduled',
         type: 'home',
-        notes: `Plano Terapêutico: ${s.therapyType}${s.transitKmFromPrevious ? ` (${Number(s.transitKmFromPrevious).toFixed(1)} km da parada anterior)` : ''}`,
+        origin: 'scale',
+        notes: `[ESCALA] Plano Terapêutico: ${s.therapyType}${s.transitKmFromPrevious ? ` (${Number(s.transitKmFromPrevious).toFixed(1)} km da parada anterior)` : ''}`,
         address: s.address,
         accessNotes: 'Sessão gerada pelo motor de escala mensal automatizada.',
         transitTime: `${s.transitTimeMinutes || 0} min de trânsito estimado`,
@@ -137,10 +210,12 @@ export const getPlannedAppointments = (patientsList = [], doctorsList = []) => {
         professionalIds: p.careTeamProfessionalIds || (p.careTeamMembers?.map((m) => m.professionalId || m)) || doctorsList.map((doc) => doc.id)
       }));
 
+      const currentYM = getCurrentYearMonth();
+      const { year: defaultYear, month: defaultMonth } = parseYearMonth(currentYM);
       const generator = new MonthlyScaleGenerator(28, 12);
       const scaleResult = generator.generateMonthlyScale({
-        year: 2026,
-        month: 10,
+        year: defaultYear,
+        month: defaultMonth,
         demands,
         availabilities,
         careTeams
@@ -150,7 +225,7 @@ export const getPlannedAppointments = (patientsList = [], doctorsList = []) => {
         try {
           if (typeof localStorage !== 'undefined') {
             localStorage.setItem(SCALE_STORAGE_KEY, JSON.stringify({
-              selectedMonth: '2026-10',
+              selectedMonth: currentYM,
               patientsWithDemands: patientsList,
               professionalAvailabilities: availabilities,
               careTeams,
@@ -169,7 +244,8 @@ export const getPlannedAppointments = (patientsList = [], doctorsList = []) => {
           time: s.time,
           status: s.status || 'scheduled',
           type: 'home',
-          notes: `Plano Terapêutico: ${s.therapyType}${s.transitKmFromPrevious ? ` (${Number(s.transitKmFromPrevious).toFixed(1)} km da parada anterior)` : ''}`,
+          origin: 'scale',
+          notes: `[ESCALA] Plano Terapêutico: ${s.therapyType}${s.transitKmFromPrevious ? ` (${Number(s.transitKmFromPrevious).toFixed(1)} km da parada anterior)` : ''}`,
           address: s.address,
           accessNotes: 'Sessão gerada pelo motor de escala mensal automatizada.',
           transitTime: `${s.transitTimeMinutes || 0} min de trânsito estimado`,
@@ -222,9 +298,14 @@ export default function MonthlyScalePlannerView({
   onNavigateToPatientsView,
   onUpdatePatient
 }) {
-  const [selectedMonth, setSelectedMonth] = useState(() => getInitialScaleSavedData()?.selectedMonth || '2026-10');
+  const [selectedMonth, setSelectedMonth] = useState(() => getInitialScaleSavedData()?.selectedMonth || getCurrentYearMonth());
+  const monthOptions = useMemo(() => buildDynamicMonthOptions(selectedMonth), [selectedMonth]);
+  const [plannerMode, setPlannerMode] = useState('quick'); // 'quick' (3 passos) | 'advanced' (completo)
+  const [quickStep, setQuickStep] = useState(1); // 1 | 2 | 3
   const [activeTab, setActiveTab] = useState('demands'); // Inicia diretamente na aba de configuração de demandas e horários
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isCommitting, setIsCommitting] = useState(false);
+  const committingRef = useRef(false);
   const [selectedDoctorFilter, setSelectedDoctorFilter] = useState(
     isTherapistRestricted && loggedInDoctorId ? loggedInDoctorId : 'all'
   );
@@ -258,18 +339,21 @@ export default function MonthlyScalePlannerView({
   });
 
   // Modal para adicionar bloco de indisponibilidade (profissional ou paciente)
-  const [addBlockModalState, setAddBlockModalState] = useState({
-    isOpen: false,
-    targetType: 'professional', // 'professional' | 'patient'
-    targetId: null,
-    targetName: '',
-    blockType: 'weekly', // 'weekly' | 'date' | 'range'
-    dayOfWeek: 2,
-    dateStr: '2026-10-14',
-    endDateStr: '2026-10-16',
-    startTime: '09:00',
-    endTime: '10:30',
-    reason: 'Paciente particular externo'
+  const [addBlockModalState, setAddBlockModalState] = useState(() => {
+    const ym = getCurrentYearMonth();
+    return {
+      isOpen: false,
+      targetType: 'professional', // 'professional' | 'patient'
+      targetId: null,
+      targetName: '',
+      blockType: 'weekly', // 'weekly' | 'date' | 'range'
+      dayOfWeek: 2,
+      dateStr: `${ym}-14`,
+      endDateStr: `${ym}-16`,
+      startTime: '09:00',
+      endTime: '10:30',
+      reason: 'Paciente particular externo'
+    };
   });
 
   // Atendimentos Fixados / Travados na Grade
@@ -707,10 +791,11 @@ export default function MonthlyScalePlannerView({
       if (saved?.scaleResult && saved.scaleResult.plannedSessions && saved.scaleResult.plannedSessions.length > 0) {
         return saved.scaleResult;
       }
+      const { year: initYear, month: initMonth } = parseYearMonth(selectedMonth);
       const generator = new MonthlyScaleGenerator(28, 12);
       return generator.generateMonthlyScale({
-        year: 2026,
-        month: 10,
+        year: initYear,
+        month: initMonth,
         demands: flatDemands,
         availabilities: professionalAvailabilities,
         careTeams,
@@ -758,7 +843,8 @@ export default function MonthlyScalePlannerView({
     currentPatients = patientsWithDemands,
     currentAvails = professionalAvailabilities,
     currentCareTeams = careTeams,
-    currentFixed = fixedAppointments
+    currentFixed = fixedAppointments,
+    targetMonth = selectedMonth
   ) => {
     setIsGenerating(true);
     setCommittedSuccess(false);
@@ -782,9 +868,7 @@ export default function MonthlyScalePlannerView({
     );
 
     setTimeout(() => {
-      const [yearStr, monthStr] = selectedMonth.split('-');
-      const year = parseInt(yearStr, 10);
-      const month = parseInt(monthStr, 10);
+      const { year, month } = parseYearMonth(targetMonth);
 
       const generator = new MonthlyScaleGenerator(28, 12);
       const result = generator.generateMonthlyScale({
@@ -1581,8 +1665,13 @@ export default function MonthlyScalePlannerView({
     runGeneration(patientsWithDemands, updated, careTeams);
   };
 
-  // Salvar explicitamente a escala e seus parâmetros no localStorage E sincronizar com a Agenda e Rota do Dia
-  const handleSaveScaleExplicitly = () => {
+  // Salvar explicitamente a escala e seus parâmetros no localStorage E (opcionalmente) sincronizar com a Agenda
+  const handleSaveScaleExplicitly = (options = { syncToAgenda: true }) => {
+    const shouldSyncToAgenda =
+      options && typeof options === 'object' && 'syncToAgenda' in options
+        ? options.syncToAgenda !== false
+        : true;
+
     try {
       const scalePayload = {
         selectedMonth,
@@ -1609,64 +1698,50 @@ export default function MonthlyScalePlannerView({
         }).catch((e) => console.warn('Erro ao salvar escala na nuvem:', e));
       }
 
-      // Sincroniza imediatamente com a agenda e rota do dia se houver sessões planejadas
-      if (scaleResult && scaleResult.plannedSessions && scaleResult.plannedSessions.length > 0 && onCommitScaleToAppointments) {
-        const appointmentsToSave = scaleResult.plannedSessions.map((s) => ({
-          id: `apt-plan-${s.id}`,
-          patientId: s.patientId,
-          doctorId: s.professionalId,
-          date: s.date,
-          time: s.time,
-          status: 'waiting',
-          type: 'home',
-          notes: `Plano Terapêutico: ${s.therapyType} (${s.transitKmFromPrevious.toFixed(1)} km da parada anterior)`,
-          address: s.address,
-          accessNotes: 'Sessão gerada pelo motor de escala mensal automatizada.',
-          transitTime: `${s.transitTimeMinutes} min de trânsito estimado`,
-          transitTimeMinutes: s.transitTimeMinutes,
-          transitKmFromPrevious: s.transitKmFromPrevious,
-          durationMinutes: s.durationMinutes || 45,
-          therapyType: s.therapyType
-        }));
+      // Sincroniza imediatamente com a agenda e rota do dia apenas quando solicitado
+      if (
+        shouldSyncToAgenda &&
+        scaleResult &&
+        scaleResult.plannedSessions &&
+        scaleResult.plannedSessions.length > 0 &&
+        onCommitScaleToAppointments
+      ) {
+        const appointmentsToSave = buildPlannedAppointmentObjects(scaleResult.plannedSessions);
         onCommitScaleToAppointments(appointmentsToSave, scaleResult);
       }
 
-      setSaveExplicitSuccess(true);
-      setTimeout(() => setSaveExplicitSuccess(false), 4000);
+      if (shouldSyncToAgenda) {
+        setSaveExplicitSuccess(true);
+        setTimeout(() => setSaveExplicitSuccess(false), 4000);
+      }
     } catch (err) {
       alert('Erro ao salvar escala localmente: ' + err.message);
     }
   };
 
-  // Grava as sessões geradas no estado de agendamentos principal
-  const handleCommitScale = () => {
-    if (!scaleResult || scaleResult.plannedSessions.length === 0) return;
+  // Grava as sessões geradas no estado de agendamentos principal (único commit com guarda contra duplo clique)
+  const handleCommitScale = async () => {
+    if (!scaleResult || !scaleResult.plannedSessions || scaleResult.plannedSessions.length === 0) return;
+    if (committingRef.current || isCommitting) return;
 
-    // Salva explicitamente no localStorage antes de publicar
-    handleSaveScaleExplicitly();
+    committingRef.current = true;
+    setIsCommitting(true);
 
-    if (onCommitScaleToAppointments) {
-      const appointmentsToSave = scaleResult.plannedSessions.map((s) => ({
-        id: `apt-plan-${s.id}`,
-        patientId: s.patientId,
-        doctorId: s.professionalId,
-        date: s.date,
-        time: s.time,
-        status: 'waiting',
-        type: 'home',
-        notes: `Plano Terapêutico: ${s.therapyType} (${s.transitKmFromPrevious.toFixed(1)} km da parada anterior)`,
-        address: s.address,
-        accessNotes: 'Sessão gerada pelo motor de escala mensal automatizada.',
-        transitTime: `${s.transitTimeMinutes} min de trânsito estimado`,
-        transitTimeMinutes: s.transitTimeMinutes,
-        transitKmFromPrevious: s.transitKmFromPrevious,
-        durationMinutes: s.durationMinutes || 45,
-        therapyType: s.therapyType
-      }));
+    try {
+      // Salva localmente e na nuvem SEM disparar onCommitScaleToAppointments duplicado
+      handleSaveScaleExplicitly({ syncToAgenda: false });
 
-      onCommitScaleToAppointments(appointmentsToSave, scaleResult);
-      setCommittedSuccess(true);
-      setTimeout(() => setCommittedSuccess(false), 4000);
+      if (onCommitScaleToAppointments) {
+        const appointmentsToSave = buildPlannedAppointmentObjects(scaleResult.plannedSessions);
+        await onCommitScaleToAppointments(appointmentsToSave, scaleResult);
+        setCommittedSuccess(true);
+        setTimeout(() => setCommittedSuccess(false), 4000);
+      }
+    } catch (err) {
+      alert('Erro ao enviar escala para a agenda: ' + (err?.message || err));
+    } finally {
+      committingRef.current = false;
+      setIsCommitting(false);
     }
   };
 
@@ -1803,14 +1878,16 @@ export default function MonthlyScalePlannerView({
             className="select-month"
             value={selectedMonth}
             onChange={(e) => {
-              setSelectedMonth(e.target.value);
-              runGeneration();
+              const nextMonth = e.target.value;
+              setSelectedMonth(nextMonth);
+              runGeneration(patientsWithDemands, professionalAvailabilities, careTeams, fixedAppointments, nextMonth);
             }}
           >
-            <option value="2026-10">Outubro / 2026</option>
-            <option value="2026-11">Novembro / 2026</option>
-            <option value="2026-12">Dezembro / 2026</option>
-            <option value="2027-01">Janeiro / 2027</option>
+            {monthOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
 
           <button
@@ -1826,7 +1903,7 @@ export default function MonthlyScalePlannerView({
           <button
             className="btn btn-secondary"
             style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.6rem 1rem', fontWeight: 700 }}
-            onClick={handleSaveScaleExplicitly}
+            onClick={() => handleSaveScaleExplicitly({ syncToAgenda: true })}
             title="Salva a escala e todos os parâmetros no navegador e envia diretamente para a Agenda e Rota do Dia"
           >
             <Save size={18} color="var(--primary)" />
@@ -1881,13 +1958,47 @@ export default function MonthlyScalePlannerView({
             <button
               className="btn-commit-scale"
               onClick={handleCommitScale}
+              disabled={isCommitting}
               title="Publica todas as sessões domiciliares na Agenda Oficial com tempos de deslocamento"
             >
               <CalendarDays size={18} />
-              {committedSuccess ? 'Publicada na Agenda!' : '📅 Enviar para a Agenda'}
+              {isCommitting
+                ? 'Publicando na Agenda...'
+                : committedSuccess
+                ? 'Publicada na Agenda!'
+                : '📅 Enviar para a Agenda'}
             </button>
           )}
         </div>
+      </div>
+
+      {/* Alternador limpo de modo: Escala Rápida (3 Passos) vs Opções Avançadas (Completo) */}
+      <div className="planner-mode-bar" role="group" aria-label="Modo de uso do planejador de escala">
+        <div className="planner-mode-toggle">
+          <button
+            type="button"
+            className={`planner-mode-btn ${plannerMode === 'quick' ? 'active' : ''}`}
+            onClick={() => setPlannerMode('quick')}
+            aria-pressed={plannerMode === 'quick'}
+          >
+            <Zap size={16} />
+            <span>⚡ Escala Rápida (3 Passos)</span>
+          </button>
+          <button
+            type="button"
+            className={`planner-mode-btn ${plannerMode === 'advanced' ? 'active' : ''}`}
+            onClick={() => setPlannerMode('advanced')}
+            aria-pressed={plannerMode === 'advanced'}
+          >
+            <Settings size={16} />
+            <span>⚙️ Opções Avançadas (Completo)</span>
+          </button>
+        </div>
+        <span className="planner-mode-hint">
+          {plannerMode === 'quick'
+            ? 'Fluxo guiado e direto para montar, revisar e publicar a escala do mês.'
+            : 'Acesso completo a horários por dia, bloqueios, atendimentos fixos, cobertura, gargalos e Copiloto IA.'}
+        </span>
       </div>
 
       {/* Alerta de Sucesso ao Salvar Explicitamente */}
@@ -1926,6 +2037,413 @@ export default function MonthlyScalePlannerView({
         </div>
       )}
 
+      {/* MODO ESCALA RÁPIDA (3 PASSOS) */}
+      {plannerMode === 'quick' && (
+        <div className="quick-scale-wrapper">
+          <div className="quick-stepper" role="tablist" aria-label="Passos da Escala Rápida">
+            {[
+              { step: 1, label: 'Escolher Pacientes & Equipe', desc: `${patientsWithDemands.length} pac. • ${professionalAvailabilities.length} prof.` },
+              { step: 2, label: 'Gerar & Revisar Grade', desc: `${scaleResult?.plannedSessions?.length ?? 0} sessões` },
+              { step: 3, label: 'Publicar na Agenda', desc: formatYearMonthPtBr(selectedMonth) }
+            ].map((item) => {
+              const isActive = quickStep === item.step;
+              const isDone = quickStep > item.step;
+              return (
+                <button
+                  key={item.step}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-current={isActive ? 'step' : undefined}
+                  className={`quick-step-btn ${isActive ? 'active' : ''} ${isDone ? 'done' : ''}`}
+                  onClick={() => setQuickStep(item.step)}
+                >
+                  <span className="quick-step-number">
+                    {isDone ? <CheckCircle2 size={16} /> : item.step}
+                  </span>
+                  <span className="quick-step-text">
+                    <span className="quick-step-title">{item.step}. {item.label}</span>
+                    <span className="quick-step-desc">{item.desc}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="quick-step-panel">
+            {/* PASSO 1: ESCOLHER PACIENTES & EQUIPE */}
+            {quickStep === 1 && (
+              <div className="quick-step-content">
+                <div className="quick-panel-header">
+                  <div>
+                    <h3>1. Escolher Pacientes & Equipe</h3>
+                    <p>
+                      Confirme os profissionais disponíveis e os pacientes que entram na escala de{' '}
+                      <strong>{formatYearMonthPtBr(selectedMonth)}</strong>. Clique nos nomes da equipe para liberar ou remover do Care Team.
+                    </p>
+                  </div>
+                  <div className="quick-panel-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setTherapistModalTab('with-account');
+                        setIsTherapistManagementModalOpen(true);
+                      }}
+                    >
+                      <UserPlus size={16} />
+                      <span>Gerenciar Equipe</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => setIsAddPatientFromBaseModalOpen(true)}
+                    >
+                      <Users size={16} />
+                      <span>Adicionar Paciente</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Equipe selecionada */}
+                <div className="quick-section">
+                  <div className="quick-section-title">
+                    <Stethoscope size={17} />
+                    <span>Equipe na Escala ({professionalAvailabilities.length})</span>
+                  </div>
+                  {professionalAvailabilities.length === 0 ? (
+                    <div className="quick-empty-box">
+                      Nenhum profissional adicionado ainda. Clique em <strong>Gerenciar Equipe</strong> para incluir terapeutas.
+                    </div>
+                  ) : (
+                    <div className="quick-chip-grid">
+                      {professionalAvailabilities.map((prof) => (
+                        <div key={prof.professionalId} className="quick-team-chip">
+                          <span className="quick-team-name">{prof.professionalName}</span>
+                          <span className="quick-team-spec">{prof.specialty}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Pacientes e Care Team */}
+                <div className="quick-section">
+                  <div className="quick-section-title">
+                    <Users size={17} />
+                    <span>Pacientes & Care Team ({patientsWithDemands.length})</span>
+                  </div>
+                  {patientsWithDemands.length === 0 ? (
+                    <div className="quick-empty-box">
+                      Nenhum paciente selecionado para este mês. Clique em <strong>Adicionar Paciente</strong> para começar.
+                    </div>
+                  ) : (
+                    <div className="quick-patient-grid">
+                      {patientsWithDemands.map((patient) => {
+                        const patientCareTeam = careTeams.find((ct) => ct.patientId === patient.patientId) || { professionalIds: [] };
+                        const weeklyTotal = (patient.demands || []).reduce((acc, d) => acc + Number(d.sessionsPerWeek || 0), 0);
+                        return (
+                          <div key={patient.patientId} className="quick-patient-card">
+                            <div className="quick-patient-card-top">
+                              <div>
+                                <strong>{patient.patientName}</strong>
+                                <span className="quick-patient-meta">
+                                  {patient.demands?.length || 0} {(patient.demands?.length || 0) === 1 ? 'terapia' : 'terapias'} • {weeklyTotal}x/semana
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn-danger-icon"
+                                title="Remover paciente da escala deste mês"
+                                onClick={() => handleRemovePatientFromScale(patient.patientId)}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                            <div className="quick-careteam-row">
+                              {professionalAvailabilities.map((prof) => {
+                                const isMember = patientCareTeam.professionalIds.includes(prof.professionalId);
+                                return (
+                                  <button
+                                    key={prof.professionalId}
+                                    type="button"
+                                    className={`careteam-select-pill ${isMember ? 'active' : ''}`}
+                                    onClick={() => handleToggleCareTeamMember(patient.patientId, prof.professionalId)}
+                                  >
+                                    {isMember ? <CheckCircle2 size={12} /> : <Plus size={12} />}
+                                    {(prof.professionalName || '').split(' ')[0]}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="quick-step-footer">
+                  <button
+                    type="button"
+                    className="quick-link-btn"
+                    onClick={() => {
+                      setPlannerMode('advanced');
+                      setActiveTab('demands');
+                    }}
+                  >
+                    Precisa ajustar horários por dia, bloqueios ou fixos? Abrir Opções Avançadas
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-primary-btn"
+                    onClick={() => setQuickStep(2)}
+                  >
+                    <span>Próximo: Gerar Grade</span>
+                    <ArrowRight size={18} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PASSO 2: GERAR & REVISAR GRADE */}
+            {quickStep === 2 && (
+              <div className="quick-step-content">
+                <div className="quick-generate-hero">
+                  <div>
+                    <h3>2. Gerar & Revisar Grade — {formatYearMonthPtBr(selectedMonth)}</h3>
+                    <p>
+                      O motor cruza horários da equipe, demandas semanais, deslocamento urbano e regras de Care Team automaticamente.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="quick-generate-cta"
+                    onClick={() => runGeneration()}
+                    disabled={isGenerating}
+                  >
+                    <Sparkles size={20} />
+                    <span>{isGenerating ? 'Calculando Grade...' : '⚡ Gerar / Recalcular Escala'}</span>
+                  </button>
+                </div>
+
+                {/* Resumo rápido */}
+                <div className="quick-summary-strip">
+                  <div className="quick-summary-item">
+                    <span className="quick-summary-label">Sessões planejadas</span>
+                    <strong className="quick-summary-value">{scaleResult?.plannedSessions?.length ?? 0}</strong>
+                  </div>
+                  <div className="quick-summary-item">
+                    <span className="quick-summary-label">Cobertura global</span>
+                    <strong className="quick-summary-value">{scaleResult?.summary?.globalCoveragePercent ?? 0}%</strong>
+                  </div>
+                  <div className="quick-summary-item">
+                    <span className="quick-summary-label">Deslocamento estimado</span>
+                    <strong className="quick-summary-value">{scaleResult?.summary?.totalEstimatedTransitKm ?? 0} km</strong>
+                  </div>
+                  <div className="quick-summary-item">
+                    <span className="quick-summary-label">Alertas / Gargalos</span>
+                    <strong className="quick-summary-value">
+                      {scaleResult?.bottlenecks?.length ?? 0}
+                    </strong>
+                  </div>
+                </div>
+
+                {scaleResult?.bottlenecks?.length > 0 && (
+                  <div className="quick-bottleneck-alert">
+                    <AlertTriangle size={18} />
+                    <span>
+                      Há <strong>{scaleResult.bottlenecks.length}</strong> alerta(s) de capacidade ou horário.
+                    </span>
+                    <button
+                      type="button"
+                      className="quick-link-btn"
+                      onClick={() => {
+                        setPlannerMode('advanced');
+                        setActiveTab('bottlenecks');
+                      }}
+                    >
+                      Ver detalhes nas Opções Avançadas
+                    </button>
+                  </div>
+                )}
+
+                {/* Filtros e grade limpa */}
+                <div className="calendar-view-header" style={{ marginBottom: '0.75rem' }}>
+                  <span style={{ fontWeight: 700, color: 'var(--text-headline)', fontSize: '0.95rem' }}>
+                    Prévia das Sessões ({filteredSessions.length})
+                  </span>
+                  <div className="calendar-filters">
+                    {!isTherapistRestricted && (
+                      <select
+                        className="filter-select"
+                        value={selectedDoctorFilter}
+                        onChange={(e) => setSelectedDoctorFilter(e.target.value)}
+                      >
+                        <option value="all">Todos os Profissionais</option>
+                        {professionalAvailabilities.map((p) => (
+                          <option key={p.professionalId} value={p.professionalId}>
+                            {p.professionalName}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <select
+                      className="filter-select"
+                      value={selectedPatientFilter}
+                      onChange={(e) => setSelectedPatientFilter(e.target.value)}
+                    >
+                      <option value="all">Todos os Pacientes</option>
+                      {patientsWithDemands.map((p) => (
+                        <option key={p.patientId} value={p.patientId}>
+                          {p.patientName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {scaleDates.length === 0 ? (
+                  <div className="quick-empty-box">
+                    Nenhuma sessão gerada ainda. Clique em <strong>Gerar / Recalcular Escala</strong> acima.
+                  </div>
+                ) : (
+                  <div className="quick-days-list">
+                    {scaleDates.map((dateStr) => {
+                      const sessions = sessionsByDate.get(dateStr) || [];
+                      if (sessions.length === 0) return null;
+                      const dateObj = new Date(dateStr + 'T12:00:00Z');
+                      const dayLabel = dateObj.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+                      return (
+                        <div key={dateStr} className="quick-day-group">
+                          <div className="quick-day-header">
+                            <span style={{ textTransform: 'capitalize' }}>📅 {dayLabel}</span>
+                            <span>{sessions.length} sessão(ões)</span>
+                          </div>
+                          <div className="quick-day-sessions">
+                            {sessions.map((session) => (
+                              <div key={session.id} className="quick-session-row">
+                                <span className="quick-session-time">{session.time}</span>
+                                <span className="quick-session-patient">{session.patientName}</span>
+                                <span className="quick-session-prof">{session.professionalName}</span>
+                                <span className="quick-session-therapy">{session.therapyType}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="quick-step-footer">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setQuickStep(1)}
+                  >
+                    <ArrowLeft size={16} />
+                    <span>Voltar: Pacientes & Equipe</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-primary-btn"
+                    onClick={() => setQuickStep(3)}
+                    disabled={!scaleResult || !scaleResult.plannedSessions || scaleResult.plannedSessions.length === 0}
+                  >
+                    <span>Próximo: Publicar</span>
+                    <ArrowRight size={18} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PASSO 3: PUBLICAR NA AGENDA */}
+            {quickStep === 3 && (
+              <div className="quick-step-content">
+                <div className="quick-publish-card">
+                  <div className="quick-publish-icon">
+                    <CalendarCheck size={34} />
+                  </div>
+                  <h3>3. Publicar Escala de {formatYearMonthPtBr(selectedMonth)} na Agenda</h3>
+                  <p>
+                    Ao confirmar, as sessões abaixo serão enviadas uma única vez para a Agenda Oficial com identificação{' '}
+                    <code>[ESCALA]</code>, preservando seus atendimentos avulsos.
+                  </p>
+
+                  <div className="quick-publish-stats">
+                    <div>
+                      <span>Sessões</span>
+                      <strong>{scaleResult?.plannedSessions?.length ?? 0}</strong>
+                    </div>
+                    <div>
+                      <span>Pacientes</span>
+                      <strong>{patientsWithDemands.length}</strong>
+                    </div>
+                    <div>
+                      <span>Profissionais</span>
+                      <strong>{professionalAvailabilities.length}</strong>
+                    </div>
+                    <div>
+                      <span>Cobertura</span>
+                      <strong>{scaleResult?.summary?.globalCoveragePercent ?? 0}%</strong>
+                    </div>
+                  </div>
+
+                  <div className="quick-publish-actions">
+                    <button
+                      type="button"
+                      className="btn-commit-scale quick-publish-btn"
+                      onClick={handleCommitScale}
+                      disabled={isCommitting || !scaleResult?.plannedSessions?.length}
+                    >
+                      <CalendarDays size={20} />
+                      <span>
+                        {isCommitting
+                          ? 'Publicando na Agenda...'
+                          : committedSuccess
+                          ? '✓ Publicada na Agenda!'
+                          : '📅 Enviar para a Agenda'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-secondary quick-export-btn"
+                      onClick={handleOpenPdfExport}
+                    >
+                      <Printer size={18} />
+                      <span>Exportar PDF</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="quick-step-footer">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setQuickStep(2)}
+                  >
+                    <ArrowLeft size={16} />
+                    <span>Voltar: Revisar Grade</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-link-btn"
+                    onClick={() => setPlannerMode('advanced')}
+                  >
+                    Abrir Opções Avançadas (Completo)
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODO OPÇÕES AVANÇADAS (COMPLETO - TODAS AS 5 ABAS + COPILOTO IA) */}
+      {plannerMode === 'advanced' && (
+        <>
       {/* KPI Cards do Mês */}
       {scaleResult && scaleResult.summary && (
         <div className="planner-kpis">
@@ -3033,6 +3551,8 @@ export default function MonthlyScalePlannerView({
           />
         </div>
       )}
+        </>
+      )}
 
       {/* MODAL 1: Adicionar Paciente Cadastrado na Base à Escala Mensal */}
       {isAddPatientFromBaseModalOpen && (
@@ -4049,7 +4569,7 @@ export default function MonthlyScalePlannerView({
                     onChange={(e) => setFixedAppointmentModalState({ ...fixedAppointmentModalState, recurrenceType: e.target.value })}
                   >
                     <option value="weekly">Semanal Recorrente (ex: Toda Terça-feira)</option>
-                    <option value="date">Data Específica Única (ex: 14/10/2026)</option>
+                    <option value="date">Data Específica Única</option>
                   </select>
                 </div>
 
