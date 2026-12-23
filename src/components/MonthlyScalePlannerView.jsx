@@ -1896,7 +1896,7 @@ export default function MonthlyScalePlannerView({
             disabled={isGenerating}
           >
             <Sparkles size={18} />
-            {isGenerating ? 'Calculando Escala...' : '⚡ Recalcular Escala Mensal'}
+            {isGenerating ? 'Calculando Escala...' : 'Recalcular Escala Mensal'}
           </button>
 
           {/* Botão de Salvar Escala (Persistência Garantida) */}
@@ -1907,7 +1907,7 @@ export default function MonthlyScalePlannerView({
             title="Salva a escala e todos os parâmetros no navegador e envia diretamente para a Agenda e Rota do Dia"
           >
             <Save size={18} color="var(--primary)" />
-            {saveExplicitSuccess ? '✓ Escala Salva & Sincronizada!' : '💾 Salvar Escala'}
+            {saveExplicitSuccess ? '✓ Escala Salva & Sincronizada!' : 'Salvar Escala'}
           </button>
 
           {/* Botão de Exportar Escala em Formato PDF (Calendário Mensal) */}
@@ -1918,7 +1918,7 @@ export default function MonthlyScalePlannerView({
             title="Exporta a escala do paciente ou profissional em formato de calendário mensal (PDF limpo e estético)"
           >
             <Printer size={18} color="#059669" />
-            <span>📄 Exportar Escala em PDF</span>
+            <span>Exportar Escala em PDF</span>
           </button>
 
           {/* Botão do Copiloto IA (Diagnóstico e Ajustes Inteligentes) */}
@@ -1939,7 +1939,7 @@ export default function MonthlyScalePlannerView({
             title="Abrir o Copiloto IA para analisar gargalos da escala e alterar parâmetros por comando"
           >
             <Bot size={18} color="#6366f1" />
-            <span>🧠 Copiloto IA</span>
+            <span>Copiloto IA</span>
             {scaleResult?.bottlenecks?.length > 0 && (
               <span style={{
                 background: '#ef4444',
@@ -1966,7 +1966,7 @@ export default function MonthlyScalePlannerView({
                 ? 'Publicando na Agenda...'
                 : committedSuccess
                 ? 'Publicada na Agenda!'
-                : '📅 Enviar para a Agenda'}
+                : 'Enviar para a Agenda'}
             </button>
           )}
         </div>
@@ -1982,7 +1982,7 @@ export default function MonthlyScalePlannerView({
             aria-pressed={plannerMode === 'quick'}
           >
             <Zap size={16} />
-            <span>⚡ Escala Rápida (3 Passos)</span>
+            <span>Escala Rápida (3 Passos)</span>
           </button>
           <button
             type="button"
@@ -1991,7 +1991,7 @@ export default function MonthlyScalePlannerView({
             aria-pressed={plannerMode === 'advanced'}
           >
             <Settings size={16} />
-            <span>⚙️ Opções Avançadas (Completo)</span>
+            <span>Opções Avançadas (Completo)</span>
           </button>
         </div>
         <span className="planner-mode-hint">
@@ -2223,7 +2223,7 @@ export default function MonthlyScalePlannerView({
                     disabled={isGenerating}
                   >
                     <Sparkles size={20} />
-                    <span>{isGenerating ? 'Calculando Grade...' : '⚡ Gerar / Recalcular Escala'}</span>
+                    <span>{isGenerating ? 'Calculando Grade...' : 'Gerar / Recalcular Escala'}</span>
                   </button>
                 </div>
 
@@ -2403,7 +2403,7 @@ export default function MonthlyScalePlannerView({
                           ? 'Publicando na Agenda...'
                           : committedSuccess
                           ? '✓ Publicada na Agenda!'
-                          : '📅 Enviar para a Agenda'}
+                          : 'Enviar para a Agenda'}
                       </span>
                     </button>
 

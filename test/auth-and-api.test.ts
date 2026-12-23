@@ -235,6 +235,16 @@ describe('HTTP API - Autenticação & Route Guards', () => {
     const testEmail = `camila.perfil.${Date.now()}@omnisaude.com.br`;
     createdTestEmails.push(testEmail);
     let userToken: string;
+    let adminToken: string;
+
+    beforeAll(async () => {
+      const resAdmin = await server.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email: testAdminEmail, password: 'AdminPassword123!' }
+      });
+      adminToken = resAdmin.json().token;
+    });
 
     it('deve registrar usuário com perfil profissional multidisciplinar completo e vinculação a Care Team', async () => {
       const response = await server.inject({
@@ -308,6 +318,9 @@ describe('HTTP API - Autenticação & Route Guards', () => {
       const response = await server.inject({
         method: 'POST',
         url: '/api/scheduler/professionals',
+        headers: {
+          Authorization: `Bearer ${adminToken}`
+        },
         payload: {
           name: 'Fernanda Prado',
           email: directEmail,
@@ -331,6 +344,9 @@ describe('HTTP API - Autenticação & Route Guards', () => {
       const response = await server.inject({
         method: 'POST',
         url: '/api/scheduler/professionals',
+        headers: {
+          Authorization: `Bearer ${adminToken}`
+        },
         payload: {
           name: 'Dra. Carolina Mendes Teste',
           profession: 'Fisioterapia',
@@ -368,7 +384,10 @@ describe('HTTP API - Autenticação & Route Guards', () => {
       // Testa remoção via DELETE /api/scheduler/professionals/:id
       const deleteRes = await server.inject({
         method: 'DELETE',
-        url: `/api/scheduler/professionals/${data.professional.id}`
+        url: `/api/scheduler/professionals/${data.professional.id}`,
+        headers: {
+          Authorization: `Bearer ${adminToken}`
+        }
       });
       expect(deleteRes.statusCode).toBe(200);
       expect(deleteRes.json().success).toBe(true);

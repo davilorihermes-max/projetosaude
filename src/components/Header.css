@@ -3,7 +3,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 2rem;
+  padding: 0.85rem 1.25rem;
   background: var(--bg-surface-glass);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -11,15 +11,16 @@
   position: sticky;
   top: 0;
   z-index: 40;
-  gap: 1.5rem;
+  gap: 0.75rem;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  flex: 1;
-  max-width: 520px;
+  gap: 0.75rem;
+  flex: 1 1 160px;
+  min-width: 140px;
+  max-width: 340px;
 }
 
 .search-box {
@@ -57,17 +58,21 @@
 .header-right {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.6rem;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .doctor-select-wrapper {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
   background: var(--bg-page);
-  padding: 0.35rem 0.75rem;
+  padding: 0.35rem 0.65rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-light);
+  min-width: 0;
+  max-width: 340px;
 }
 
 .doctor-select-label {
@@ -85,6 +90,10 @@
   color: var(--text-headline);
   cursor: pointer;
   outline: none;
+  min-width: 0;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .secretary-select-wrapper {
@@ -115,7 +124,7 @@
 .secretary-select {
   color: var(--text-headline);
   font-weight: 700;
-  max-width: 240px;
+  max-width: 165px;
 }
 
 [data-theme='dark'] .secretary-select-wrapper {
@@ -151,7 +160,14 @@
 .action-buttons {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.action-btn-compact {
+  padding: 0.45rem 0.7rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .auth-session-btn {

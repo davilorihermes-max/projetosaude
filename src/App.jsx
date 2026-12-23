@@ -31,6 +31,8 @@ import {
 import { API_BASE_URL } from './services/apiConfig';
 import {
   isAdminUser,
+  isSecretaryUser,
+  canAccessClinicalRecords,
   isTherapistRestrictedUser,
   resolveUserProfessionalId,
   filterPatientsForProfessional,
@@ -169,8 +171,7 @@ export default function App() {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
           const cleaned = parsed.filter((p) => !isMockPatient(p));
-          const savedIsSecretary = (savedUser?.role || '').toUpperCase() === 'SECRETARY';
-          if (isTherapistRestrictedUser(savedUser) && !savedIsSecretary) {
+          if (isTherapistRestrictedUser(savedUser)) {
             const savedDocs = (() => {
               try { return JSON.parse(localStorage.getItem('omnihome_doctors_v3') || '[]'); } catch { return []; }
             })();
@@ -216,8 +217,7 @@ export default function App() {
       } catch {}
     }
 
-    const savedIsSecretary = (savedUser?.role || '').toUpperCase() === 'SECRETARY';
-    if (isTherapistRestrictedUser(savedUser) && !savedIsSecretary) {
+    if (isTherapistRestrictedUser(savedUser)) {
       const savedDocs = (() => {
         try { return JSON.parse(localStorage.getItem('omnihome_doctors_v3') || '[]'); } catch { return []; }
       })();
@@ -624,9 +624,9 @@ export default function App() {
 
   // Controle de papel e escopo restrito do terapeuta / modo secretária
   const isAdmin = isAdminUser(currentUser);
-  const isSecretary = (currentUser?.role || '').toUpperCase() === 'SECRETARY';
-  const canAccessClinical = Boolean(currentUser) && !isSecretary;
-  const isTherapistRestricted = isTherapistRestrictedUser(currentUser) && !isSecretary;
+  const isSecretary = isSecretaryUser(currentUser);
+  const canAccessClinical = canAccessClinicalRecords(currentUser);
+  const isTherapistRestricted = isTherapistRestrictedUser(currentUser);
   const loggedInProfessionalId = useMemo(
     () => resolveUserProfessionalId(currentUser, doctors),
     [currentUser, doctors]
