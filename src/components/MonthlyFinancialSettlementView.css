@@ -998,3 +998,88 @@
   background: rgba(245, 158, 11, 0.09);
   border-color: rgba(245, 158, 11, 0.35);
 }
+
+/* Banner informativo de sessões agendadas sem check-in (UX-03) */
+.unchecked-sessions-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.85rem 1.25rem;
+  padding: 0.95rem 1.2rem;
+  border-radius: var(--radius-lg, 12px);
+  background: var(--warning-subtle, #fffbeb);
+  border: 1px solid var(--warning-border, #fde68a);
+  color: #92400e;
+  box-shadow: var(--shadow-xs);
+}
+
+[data-theme='dark'] .unchecked-sessions-banner {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
+}
+
+.unchecked-sessions-content {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1 1 320px;
+}
+
+.unchecked-sessions-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(217, 119, 6, 0.14);
+  color: #d97706;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+[data-theme='dark'] .unchecked-sessions-icon {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fbbf24;
+}
+
+.unchecked-sessions-text {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: inherit;
+}
+
+.unchecked-sessions-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.55rem 1rem;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid #d97706;
+  background: #d97706;
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+
+.unchecked-sessions-btn:hover {
+  background: #b45309;
+  border-color: #b45309;
+  transform: translateY(-1px);
+}
+
+[data-theme='dark'] .unchecked-sessions-btn {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  color: #0f172a;
+}
+
+[data-theme='dark'] .unchecked-sessions-btn:hover {
+  background: #fbbf24;
+  border-color: #fbbf24;
+}

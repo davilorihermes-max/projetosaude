@@ -3,7 +3,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 2rem;
+  padding: 0.85rem 1.25rem;
   background: var(--bg-surface-glass);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -11,15 +11,16 @@
   position: sticky;
   top: 0;
   z-index: 40;
-  gap: 1.5rem;
+  gap: 0.75rem;
 }
 
 .header-left {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  flex: 1;
-  max-width: 520px;
+  gap: 0.75rem;
+  flex: 1 1 160px;
+  min-width: 140px;
+  max-width: 340px;
 }
 
 .search-box {
@@ -57,17 +58,21 @@
 .header-right {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.6rem;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .doctor-select-wrapper {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
   background: var(--bg-page);
-  padding: 0.35rem 0.75rem;
+  padding: 0.35rem 0.65rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-light);
+  min-width: 0;
+  max-width: 340px;
 }
 
 .doctor-select-label {
@@ -85,6 +90,50 @@
   color: var(--text-headline);
   cursor: pointer;
   outline: none;
+  min-width: 0;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.secretary-select-wrapper {
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  box-shadow: 0 1px 4px rgba(99, 102, 241, 0.1);
+}
+
+.secretary-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: #4f46e5;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.secretary-select-label {
+  color: #4338ca;
+  font-weight: 700;
+}
+
+.secretary-select {
+  color: var(--text-headline);
+  font-weight: 700;
+  max-width: 165px;
+}
+
+[data-theme='dark'] .secretary-select-wrapper {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+[data-theme='dark'] .secretary-select-label {
+  color: #c7d2fe;
 }
 
 .notifications-btn {
@@ -111,7 +160,14 @@
 .action-buttons {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.action-btn-compact {
+  padding: 0.45rem 0.7rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .auth-session-btn {
@@ -180,5 +236,21 @@
 
   .doctor-select-wrapper {
     display: none;
+  }
+
+  .secretary-select-wrapper {
+    display: flex;
+    width: 100%;
+    order: 3;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    padding: 0.35rem 0.6rem;
+  }
+
+  .secretary-select {
+    flex: 1;
+    min-width: 140px;
+    max-width: none;
+    font-size: 0.78rem;
   }
 }

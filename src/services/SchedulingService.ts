@@ -626,6 +626,8 @@ export class SchedulingService {
       }
 
       const scheduledTime = new Date(`${session.date}T${session.time}:00Z`);
+      const rawNote = `Escala Mensal Planejada: ${session.therapyType} (${session.professionalName}) [Lote: ${batchId}]`;
+      const taggedNote = rawNote.includes('[ESCALA]') ? rawNote : `[ESCALA] ${rawNote}`;
       resolvedSessions.push({
         profId: prof.id,
         patId: pat.id,
@@ -633,7 +635,7 @@ export class SchedulingService {
         durationMinutes: session.durationMinutes,
         latitude: session.location?.latitude ?? pat.latitude,
         longitude: session.location?.longitude ?? pat.longitude,
-        notes: `Escala Mensal Planejada: ${session.therapyType} (${session.professionalName}) [Lote: ${batchId}]`
+        notes: taggedNote
       });
     }
 

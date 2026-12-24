@@ -14,10 +14,12 @@ import {
   Car,
   MapPin,
   Sparkles,
-  Mic
+  Mic,
+  CalendarClock
 } from 'lucide-react';
 import './ScheduleView.css';
 import Avatar from './Avatar';
+import { getAppointmentOrigin } from '../lib/appointmentOrigin';
 import {
   buildWazeNavigationUrl,
   buildGoogleMapsUrl,
@@ -48,12 +50,15 @@ export default function ScheduleView({
   onUpdateAppointmentStatus,
   onOpenPatientRecord,
   onOpenNewAppointment,
+  onRescheduleAppointment,
   selectedDoctorId,
   setSelectedDoctorId,
   isTherapistRestricted = false,
   initialSelectedDate,
   onLoadPlannedScale,
-  searchQuery = ''
+  searchQuery = '',
+  evolutions = [],
+  onOpenVoiceEvolution
 }) {
   const doctorScopedAppointments = React.useMemo(() => {
     if (!selectedDoctorId || selectedDoctorId === 'all') return appointments;
@@ -780,23 +785,41 @@ export default function ScheduleView({
                               ⏰ {aptInSlot.time} às {endTime} ({aptInSlot.durationMinutes || 45} min)
                             </span>
                             {getStatusBadge(aptInSlot.status)}
-                            {(aptInSlot.isPlannedScale || String(aptInSlot.id || '').startsWith('apt-plan-')) && (
+                            {getAppointmentOrigin(aptInSlot) === 'scale' ? (
                               <span
                                 style={{
                                   fontSize: '0.72rem',
                                   fontWeight: 700,
-                                  background: 'rgba(16, 185, 129, 0.12)',
-                                  color: '#047857',
-                                  border: '1px solid rgba(16, 185, 129, 0.3)',
+                                  background: 'rgba(13, 148, 136, 0.12)',
+                                  color: '#0f766e',
+                                  border: '1px solid rgba(13, 148, 136, 0.35)',
                                   padding: '0.15rem 0.5rem',
                                   borderRadius: '6px',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '0.25rem'
                                 }}
-                                title="Atendimento gerado pelo motor de escala planejada mensal"
+                                title="Atendimento originado da Escala Clínica planejada"
                               >
-                                <Sparkles size={11} /> Escala Planejada
+                                <Sparkles size={11} /> Escala Clínica
+                              </span>
+                            ) : (
+                              <span
+                                style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  background: 'rgba(245, 158, 11, 0.14)',
+                                  color: '#b45309',
+                                  border: '1px solid rgba(245, 158, 11, 0.38)',
+                                  padding: '0.15rem 0.5rem',
+                                  borderRadius: '6px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.25rem'
+                                }}
+                                title="Atendimento avulso fora da escala fixa"
+                              >
+                                Avulso
                               </span>
                             )}
                             {/* Destaque do tempo de deslocamento urbano */}
@@ -968,6 +991,30 @@ export default function ScheduleView({
                           >
                             <CheckCircle2 size={13} color="#059669" /> Sessão Concluída
                           </span>
+                        )}
+
+                        {onOpenVoiceEvolution && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ fontSize: '0.78rem', padding: '0.4rem 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            onClick={() => onOpenVoiceEvolution(aptInSlot)}
+                            title="Ver ou gravar evolução clínica por voz"
+                          >
+                            <Mic size={14} /> {evolutions.some((e) => e.appointmentId === aptInSlot.id) ? 'Ver Evolução' : 'Áudio'}
+                          </button>
+                        )}
+
+                        {onRescheduleAppointment && aptInSlot.status !== 'completed' && aptInSlot.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ fontSize: '0.78rem', padding: '0.4rem 0.7rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            onClick={() => onRescheduleAppointment(aptInSlot)}
+                            title="Remarcar data ou horário deste atendimento"
+                          >
+                            <CalendarClock size={14} /> Remarcar
+                          </button>
                         )}
 
                         <button

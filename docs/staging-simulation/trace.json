@@ -1,0 +1,794 @@
+{
+  "stagingUrl": "https://projetosaude-gamma.vercel.app",
+  "bundleHash": "assets/index-DwoHAU1f.js",
+  "startedAt": "2026-12-23T11:44:39.115Z",
+  "finishedAt": "2026-12-23T11:46:15.899Z",
+  "personas": [
+    "gestor",
+    "fisio_escala",
+    "fisio_avulso",
+    "secretaria"
+  ],
+  "stages": [
+    "login",
+    "escala_gestor",
+    "atendimento_avulso",
+    "rotina_diaria",
+    "fechamento_financeiro"
+  ],
+  "steps": [
+    {
+      "stepId": "gestor-login-01",
+      "persona": "gestor",
+      "stage": "login",
+      "title": "Acesso inicial deslogado em staging",
+      "action": "Acessar https://projetosaude-gamma.vercel.app sem sessão autenticada",
+      "expected": "Exibir tela de bloqueio de privacidade com botão de entrada sem vazar dados de pacientes",
+      "observed": "Tela exibiu \"Acesso Protegido aos Pacientes\" e bundle ativo assets/index-DwoHAU1f.js",
+      "outcome": "SUCESSO",
+      "durationMs": 2024,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_login_01.png",
+      "timestamp": "2026-12-23T11:44:44.302Z"
+    },
+    {
+      "stepId": "gestor-login-02",
+      "persona": "gestor",
+      "stage": "login",
+      "title": "Teste dos botões de Acesso Rápido no LoginModal",
+      "action": "Abrir LoginModal, inspecionar botão Dr. Felipe Brandão e clicar em Dr. Lucas Silveira",
+      "expected": "Ambos os botões de Acesso Rápido deveriam autenticar contas válidas com registro profissional consistente",
+      "observed": "Botão Dr. Felipe Brandão exibe \"🩺 Dr. Felipe Brandão (Cardiologia • CRM-ES 12.345)\" (divergente do backend CREFITO-2/ES 22.340-F); clique em Dr. Lucas Silveira retornou HTTP 401 (mensagem de credenciais inválidas exibida)",
+      "outcome": "ERRO",
+      "durationMs": 778,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/auth/login",
+          "status": 401,
+          "method": "POST"
+        }
+      ],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 401 ()"
+      ],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_login_02.png",
+      "timestamp": "2026-12-23T11:44:45.166Z"
+    },
+    {
+      "stepId": "gestor-login-03",
+      "persona": "gestor",
+      "stage": "login",
+      "title": "Login do Gestor de Escala (ADMIN)",
+      "action": "Autenticar via LoginModal com sim.e2e.gestor@omnihome.med.br e testar GET /api/scheduler/professionals sem JWT",
+      "expected": "Autenticar como ADMIN, fechar modal e liberar visão gerencial; endpoints da clínica deveriam exigir JWT",
+      "observed": "Autenticado como Simulador Gestor Escala (ADMIN); botão Novo Profissional visível=true. Sonda read-only GET /api/scheduler/professionals sem token retornou HTTP 200 (20 profissionais expostos sem autenticação).",
+      "outcome": "SUCESSO",
+      "durationMs": 2877,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_login_03.png",
+      "timestamp": "2026-12-23T11:44:48.123Z"
+    },
+    {
+      "stepId": "gestor-escala_gestor-01",
+      "persona": "gestor",
+      "stage": "escala_gestor",
+      "title": "Cadastro de paciente temporário para escala e vínculo no Care Team",
+      "action": "Cadastrar \"[SIM-E2E] Paciente Escala\" via modal Novo Paciente vinculando Dr. Gabriel Vasconcellos Silva ao Care Team",
+      "expected": "Paciente criado no PostgreSQL e visível em Pacientes & Domicílios com Care Team configurado",
+      "observed": "Paciente \"[SIM-E2E] Paciente Escala\" cadastrado com Care Team vinculado a Dr. Gabriel Vasconcellos Silva",
+      "outcome": "SUCESSO",
+      "durationMs": 7399,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_escala_gestor_01.png",
+      "timestamp": "2026-12-23T11:44:55.668Z"
+    },
+    {
+      "stepId": "gestor-escala_gestor-02",
+      "persona": "gestor",
+      "stage": "escala_gestor",
+      "title": "Geração de grade mensal escopada ao paciente de teste",
+      "action": "Abrir Planejador Mensal, trocar mês padrão para 2026-12, isolar paciente [SIM-E2E], recalcular e abrir Grade Mensal",
+      "expected": "Planejador iniciar no mês corrente e gerar sessões válidas respeitando Care Team",
+      "observed": "Mês padrão abriu travado em \"2026-10\" (Outubro/2026 em vez de 2026-12); após selecionar 2026-12 e isolar [SIM-E2E] (removidos 17 pacientes de seed apenas da lista do planejador), grade gerou 10 sessões para [SIM-E2E] Paciente Escala (ex: \"08:00 (45 min) Semana 1 [SIM-E2E] Paciente Escala 🧑‍⚕️ Dr. Gabriel Vasconcellos Silva 🏥 Fisioterap\")",
+      "outcome": "SUCESSO",
+      "durationMs": 6082,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_escala_gestor_02.png",
+      "timestamp": "2026-12-23T11:45:01.839Z"
+    },
+    {
+      "stepId": "gestor-escala_gestor-03",
+      "persona": "gestor",
+      "stage": "escala_gestor",
+      "title": "Publicação da escala mensal no PostgreSQL e verificação na Agenda",
+      "action": "Clicar em \"Enviar para a Agenda\" no Planejador Mensal e validar redirecionamento para Agenda & Deslocamento",
+      "expected": "Sessões [SIM-E2E] persistidas uma única vez via POST /api/scheduler/monthly-plan/commit e exibidas na Agenda",
+      "observed": "Escala publicada na nuvem com 2 disparo(s) de /monthly-plan/commit (10 sessões gravadas para Dr. Gabriel; primeira data 2026-12-01); visível na Agenda=true",
+      "outcome": "SUCESSO",
+      "durationMs": 2161,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_escala_gestor_03.png",
+      "timestamp": "2026-12-23T11:45:04.108Z"
+    },
+    {
+      "stepId": "gestor-atendimento_avulso-01",
+      "persona": "gestor",
+      "stage": "atendimento_avulso",
+      "title": "Acesso do Gestor ao modal de sessão avulsa com seletor multi-profissional",
+      "action": "Abrir \"Nova Sessão Domiciliar\" logado como ADMIN",
+      "expected": "Campo Profissional em Rota liberado para escolher qualquer terapeuta da equipe",
+      "observed": "Modal aberto; campo Profissional em Rota disabled=false",
+      "outcome": "SUCESSO",
+      "durationMs": 17,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_atendimento_avulso_01.png",
+      "timestamp": "2026-12-23T11:45:04.249Z"
+    },
+    {
+      "stepId": "gestor-rotina_diaria-01",
+      "persona": "gestor",
+      "stage": "rotina_diaria",
+      "title": "Inspeção da Rota do Dia consolidada pelo Gestor",
+      "action": "Abrir Rota do Dia e filtrar data 2026-12-01",
+      "expected": "Gestor visualiza sessões da escala alocadas na rota diária da equipe",
+      "observed": "Roteiro de 2026-12-01 exibiu sessão de [SIM-E2E] Paciente Escala com links Waze/Maps",
+      "outcome": "SUCESSO",
+      "durationMs": 746,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_rotina_diaria_01.png",
+      "timestamp": "2026-12-23T11:45:05.372Z"
+    },
+    {
+      "stepId": "gestor-fechamento_financeiro-01",
+      "persona": "gestor",
+      "stage": "fechamento_financeiro",
+      "title": "Conferência gerencial do Fechamento Mensal por profissional",
+      "action": "Abrir Fechamento Mensal como ADMIN, trocar mês padrão para Dezembro/2026, selecionar Dr. Gabriel e ativar Prévia Escala Completa",
+      "expected": "Exibir sessão da escala de [SIM-E2E] Paciente Escala e estado de competência corrente",
+      "observed": "Competência abriu travada em valores iniciais [cmvcqpj2r000h1086pxv0a318, 10, 2026] (Outubro/2026); após mudar para Dezembro/2026 e habilitar Prévia, sessão de [SIM-E2E] Paciente Escala exibida=true",
+      "outcome": "SUCESSO",
+      "durationMs": 1969,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/gestor_fechamento_financeiro_01.png",
+      "timestamp": "2026-12-23T11:45:07.419Z"
+    },
+    {
+      "stepId": "fisio_escala-login-01",
+      "persona": "fisio_escala",
+      "stage": "login",
+      "title": "Login do Fisioterapeuta com Escala Ativa (Gabriel Vasconcellos)",
+      "action": "Autenticar via LoginModal com gabriel.vasconcellos@omnihome.med.br",
+      "expected": "Login bem-sucedido com escopo restrito ao próprio terapeuta e seus pacientes do Care Team",
+      "observed": "Autenticado como Dr. Gabriel Vasconcellos Silva; cabeçalho travado em \"Meus Pacientes\"=true",
+      "outcome": "SUCESSO",
+      "durationMs": 4374,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_login_01.png",
+      "timestamp": "2026-12-23T11:45:11.975Z"
+    },
+    {
+      "stepId": "fisio_escala-escala_gestor-01",
+      "persona": "fisio_escala",
+      "stage": "escala_gestor",
+      "title": "Visualização restrita da escala atribuída pelo gestor",
+      "action": "Abrir Planejador Mensal autenticado como fisio_escala (PROFESSIONAL) e inspecionar DOM",
+      "expected": "Terapeuta visualiza apenas sua própria disponibilidade e pacientes vinculados ao seu Care Team",
+      "observed": "Badge exibiu \"1 pacientes | 1 terapeutas\"; Gabriel visível=true; [SIM-E2E] Paciente Escala visível=true; outros colegas expostos=false",
+      "outcome": "SUCESSO",
+      "durationMs": 1163,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_escala_gestor_01.png",
+      "timestamp": "2026-12-23T11:45:13.228Z"
+    },
+    {
+      "stepId": "fisio_escala-atendimento_avulso-01",
+      "persona": "fisio_escala",
+      "stage": "atendimento_avulso",
+      "title": "Criação de atendimento avulso próprio fora da escala pelo fisioterapeuta",
+      "action": "Cadastrar \"[SIM-E2E] Paciente Avulso\" e agendar sessão avulsa em 2026-12-01 às 17:00",
+      "expected": "Modal trava profissional no usuário logado, valida viabilidade no backend e cria sessão avulsa com 201 Created",
+      "observed": "Profissional travado=true; parecer de rota=\"Horário 100% Viável na Rota\"; sessão avulsa criada para 2026-12-01 às 17:00",
+      "outcome": "SUCESSO",
+      "durationMs": 10692,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/appointments",
+          "status": 400,
+          "method": "POST"
+        }
+      ],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 400 ()"
+      ],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_atendimento_avulso_01.png",
+      "timestamp": "2026-12-23T11:45:23.984Z"
+    },
+    {
+      "stepId": "fisio_escala-atendimento_avulso-02",
+      "persona": "fisio_escala",
+      "stage": "atendimento_avulso",
+      "title": "Coexistência simultânea de sessão da escala do gestor e atendimento avulso na Agenda",
+      "action": "Visualizar Agenda & Deslocamento em 2026-12-01 como Dr. Gabriel",
+      "expected": "Exibir simultaneamente o atendimento da escala do gestor e o atendimento avulso próprio no mesmo dia",
+      "observed": "Agenda em 2026-12-01: sessão de escala ([SIM-E2E] Paciente Escala)=true, sessão avulsa ([SIM-E2E] Paciente Avulso)=true. Sem tag visual diferenciando origem \"Escala\" vs \"Avulso\" e sem botão rápido de reagendamento.",
+      "outcome": "SUCESSO",
+      "durationMs": 843,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_atendimento_avulso_02.png",
+      "timestamp": "2026-12-23T11:45:24.931Z"
+    },
+    {
+      "stepId": "fisio_escala-rotina_diaria-01",
+      "persona": "fisio_escala",
+      "stage": "rotina_diaria",
+      "title": "Check-in e conclusão na Rota do Dia para sessão da escala e sessão avulsa",
+      "action": "Executar check-in e conclusão em \"[SIM-E2E] Paciente Escala\" (escala) e \"[SIM-E2E] Paciente Avulso\" (avulso) na Rota do Dia",
+      "expected": "Ambas as sessões (escala + avulso) aparecem na Rota do Dia e evoluem para Sessão Concluída no backend",
+      "observed": "Sessão de escala concluída=true; sessão avulsa concluída=true",
+      "outcome": "SUCESSO",
+      "durationMs": 4076,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_rotina_diaria_01.png",
+      "timestamp": "2026-12-23T11:45:29.089Z"
+    },
+    {
+      "stepId": "fisio_escala-rotina_diaria-02",
+      "persona": "fisio_escala",
+      "stage": "rotina_diaria",
+      "title": "Registro de prontuário SOAP via VoiceEvolutionModal em ambiente sem microfone",
+      "action": "Abrir modal de prontuário por voz, acionar microfone em Chrome headless, usar atalho rápido + SOAP manual e salvar",
+      "expected": "Modal oferece fallback manual/chips e persiste evolução no prontuário (idealmente em nuvem)",
+      "observed": "Fallback manual e atalho rápido funcionaram sem travar; histórico exibiu registro=true; porém evolução ficou salva apenas em localStorage (omnihome_evolutions_v3, 1 registro(s)), sem endpoint de prontuário no PostgreSQL",
+      "outcome": "SUCESSO",
+      "durationMs": 3291,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_rotina_diaria_02.png",
+      "timestamp": "2026-12-23T11:45:32.493Z"
+    },
+    {
+      "stepId": "fisio_escala-rotina_diaria-03",
+      "persona": "fisio_escala",
+      "stage": "rotina_diaria",
+      "title": "Verificação da visualização mobile (390x844) para profissional em deslocamento",
+      "action": "Redimensionar viewport para 390x844 e inspecionar MobileAppView",
+      "expected": "Interface adapta automaticamente para versão mobile simplificada de campo",
+      "observed": "MobileAppView renderizada=true (elementos mobile=1)",
+      "outcome": "SUCESSO",
+      "durationMs": 720,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_rotina_diaria_03.png",
+      "timestamp": "2026-12-23T11:45:33.664Z"
+    },
+    {
+      "stepId": "fisio_escala-fechamento_financeiro-01",
+      "persona": "fisio_escala",
+      "stage": "fechamento_financeiro",
+      "title": "Consolidação financeira conjunta de sessões da escala e avulsas",
+      "action": "Abrir Fechamento Mensal e mudar competência de Outubro/2026 para Dezembro/2026",
+      "expected": "Exibir e somar simultaneamente a sessão da escala do gestor e a sessão avulsa concluída",
+      "observed": "Tela abriu em \"Outubro/2026\" (ocultando atendimentos do mês corrente 12/2026 até troca manual); em Dezembro/2026 exibiu sessão da escala ([SIM-E2E] Paciente Escala)=true e sessão avulsa ([SIM-E2E] Paciente Avulso)=true, totalizando R$ 225,00",
+      "outcome": "SUCESSO",
+      "durationMs": 1452,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_fechamento_financeiro_01.png",
+      "timestamp": "2026-12-23T11:45:35.804Z"
+    },
+    {
+      "stepId": "fisio_escala-fechamento_financeiro-02",
+      "persona": "fisio_escala",
+      "stage": "fechamento_financeiro",
+      "title": "Exportação de demonstrativo PDF Geral e planilha Excel (.xls)",
+      "action": "Acionar \"Gerar PDF Geral\" (tratando janela popup) e \"Exportar Excel Geral\"",
+      "expected": "Gerar demonstrativo consolidado em PDF e baixar arquivo .xls com atendimentos de escala e avulso",
+      "observed": "Popup PDF aberto=true (Fechamento Geral Consolidado — Dr. Gabriel Vasconcellos Silva (Dezembro/2026)); download Excel concluído=\"Fechamento_Consolidado_Dr__Gabriel_Vasconcellos_Silva_Dezembro_2026.xls\"",
+      "outcome": "SUCESSO",
+      "durationMs": 723,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_escala_fechamento_financeiro_02.png",
+      "timestamp": "2026-12-23T11:45:36.618Z"
+    },
+    {
+      "stepId": "fisio_avulso-login-01",
+      "persona": "fisio_avulso",
+      "stage": "login",
+      "title": "Autocadastro de fisioterapeuta autônomo e isolamento de conta limpa",
+      "action": "Cadastrar \"Simulador Fisio Avulso\" (sim.e2e.fisio.1798026336738@omnihome.med.br) na aba Cadastrar Perfil Profissional",
+      "expected": "Criar conta PROFESSIONAL no backend e iniciar com 0 pacientes e 0 agendamentos",
+      "observed": "Conta criada e autenticada; estado inicial isolado exibido=true",
+      "outcome": "SUCESSO",
+      "durationMs": 5620,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_avulso_login_01.png",
+      "timestamp": "2026-12-23T11:45:42.437Z"
+    },
+    {
+      "stepId": "fisio_avulso-escala_gestor-01",
+      "persona": "fisio_avulso",
+      "stage": "escala_gestor",
+      "title": "Acesso ao Planejador Mensal por fisioterapeuta sem pacientes em escala",
+      "action": "Abrir Planejador Mensal com conta recém-criada",
+      "expected": "Não exibir escalas ou pacientes de outros profissionais da clínica",
+      "observed": "Planejador exibiu estado vazio isolado (\"Nenhum paciente adicionado à escala deste mês\"=true)",
+      "outcome": "SUCESSO",
+      "durationMs": 827,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_avulso_escala_gestor_01.png",
+      "timestamp": "2026-12-23T11:45:43.331Z"
+    },
+    {
+      "stepId": "fisio_avulso-atendimento_avulso-01",
+      "persona": "fisio_avulso",
+      "stage": "atendimento_avulso",
+      "title": "Cadastro de paciente próprio e agendamento de atendimento avulso",
+      "action": "Cadastrar \"[SIM-E2E] Paciente Autonomo\" e criar sessão avulsa para 2026-12-23 às 10:00",
+      "expected": "Paciente vinculado automaticamente ao terapeuta e sessão avulsa persistida no backend",
+      "observed": "Sessão avulsa exibida na Rota do Dia=true",
+      "outcome": "SUCESSO",
+      "durationMs": 9838,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/appointments",
+          "status": 400,
+          "method": "POST"
+        }
+      ],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 400 ()"
+      ],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_avulso_atendimento_avulso_01.png",
+      "timestamp": "2026-12-23T11:45:53.240Z"
+    },
+    {
+      "stepId": "fisio_avulso-rotina_diaria-01",
+      "persona": "fisio_avulso",
+      "stage": "rotina_diaria",
+      "title": "Check-in, conclusão e evolução SOAP na rotina diária do autônomo",
+      "action": "Concluir sessão avulsa, acionar amostra de áudio da coordenação e salvar prontuário SOAP",
+      "expected": "Status atualizado no banco e evolução estruturada salva",
+      "observed": "Sessão concluída e evolução exibida na aba Histórico=true",
+      "outcome": "SUCESSO",
+      "durationMs": 3690,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_avulso_rotina_diaria_01.png",
+      "timestamp": "2026-12-23T11:45:57.037Z"
+    },
+    {
+      "stepId": "fisio_avulso-fechamento_financeiro-01",
+      "persona": "fisio_avulso",
+      "stage": "fechamento_financeiro",
+      "title": "Conferência financeira e tabela de preços do fisioterapeuta autônomo",
+      "action": "Selecionar Dezembro/2026 no Fechamento Mensal e abrir Tabela de Preços Contextuais",
+      "expected": "Atendimento avulso concluído faturado corretamente e tabela de preços acessível",
+      "observed": "Sessão de [SIM-E2E] Paciente Autonomo faturada em Dezembro/2026=true; tabela de preços aberta",
+      "outcome": "SUCESSO",
+      "durationMs": 1161,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/fisio_avulso_fechamento_financeiro_01.png",
+      "timestamp": "2026-12-23T11:45:58.591Z"
+    },
+    {
+      "stepId": "secretaria-login-01",
+      "persona": "secretaria",
+      "stage": "login",
+      "title": "Login com papel SECRETARY e tratamento incorreto como terapeuta restrito",
+      "action": "Autenticar via LoginModal com sim.e2e.secretaria@omnihome.med.br (role: SECRETARY)",
+      "expected": "Sistema deveria reconhecer perfil Secretária com delegação para operar agendas/cadastros em nome dos profissionais",
+      "observed": "Login aceito (true), porém frontend tratou SECRETARY via isTherapistRestrictedUser com professionalId=null (\"Meus Pacientes: Simulador Secretaria Operacional\") e retornou 0 pacientes e 0 sessões (true)",
+      "outcome": "BLOQUEIO",
+      "durationMs": 6156,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/secretaria_login_01.png",
+      "timestamp": "2026-12-23T11:46:04.937Z"
+    },
+    {
+      "stepId": "secretaria-escala_gestor-01",
+      "persona": "secretaria",
+      "stage": "escala_gestor",
+      "title": "Tentativa da Secretária de visualizar/apoiar escalas da equipe",
+      "action": "Abrir Planejador Mensal logada como SECRETARY",
+      "expected": "Permitir consultar e auxiliar escalas dos profissionais delegados",
+      "observed": "Bloqueio estrutural: 0 pacientes e 0 profissionais visíveis (true); sem seletor de profissional ou delegação",
+      "outcome": "BLOQUEIO",
+      "durationMs": 838,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/secretaria_escala_gestor_01.png",
+      "timestamp": "2026-12-23T11:46:05.881Z"
+    },
+    {
+      "stepId": "secretaria-atendimento_avulso-01",
+      "persona": "secretaria",
+      "stage": "atendimento_avulso",
+      "title": "Falha 403 silenciosa ao cadastrar paciente e bloqueio de agendamento pela Secretária",
+      "action": "Cadastrar paciente via UI, inspecionar modal Nova Sessão Domiciliar e validar POST /api/scheduler/evaluate com token SECRETARY",
+      "expected": "Ou permitir operação em nome do profissional selecionado, ou bloquear explicitamente com mensagem clara sem fechar o modal silenciosamente",
+      "observed": "POST /api/scheduler/patients retornou HTTP 403 Forbidden (modal fechou silenciosamente=true; rastro em localStorage=true); no modal Nova Sessão Domiciliar, dropdown Paciente exibiu [\"Nenhum paciente cadastrado\"] (value=\"\"), Profissional em Rota disabled=true ([\"Simulador Secretaria Operacional • Fisioterapia (Registro Ativo)\"]), status=\"Pronto para validação\"; chamada direta POST /api/scheduler/evaluate com JWT SECRETARY retornou HTTP 403 (\"Perfil profissional não localizado para avaliação de agenda.\")",
+      "outcome": "ERRO",
+      "durationMs": 2926,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/patients",
+          "status": 403,
+          "method": "POST"
+        },
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/evaluate",
+          "status": 403,
+          "method": "POST"
+        }
+      ],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ],
+      "screenshot": "docs/staging-simulation/screenshots/secretaria_atendimento_avulso_01.png",
+      "timestamp": "2026-12-23T11:46:08.872Z"
+    },
+    {
+      "stepId": "secretaria-rotina_diaria-01",
+      "persona": "secretaria",
+      "stage": "rotina_diaria",
+      "title": "Bloqueio operacional na Rota do Dia sem perfil Secretária/Delegação",
+      "action": "Acessar Rota do Dia como SECRETARY e inspecionar KPIs, lista de atendimentos e seletores de delegação",
+      "expected": "Painel operacional de confirmação/recepção em nome dos profissionais sem expor evolução clínica sigilosa",
+      "observed": "DOM exibiu 0 cards na fila, KPIs=[0, 0.0 km, 0, 0], aviso vazio=true, seletor de profissional no cabeçalho=false. Sem delegação, única alternativa atual é usar conta ADMIN (expondo prontuário — risco LGPD) ou senha do profissional.",
+      "outcome": "BLOQUEIO",
+      "durationMs": 625,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [],
+      "consoleErrors": [],
+      "screenshot": "docs/staging-simulation/screenshots/secretaria_rotina_diaria_01.png",
+      "timestamp": "2026-12-23T11:46:09.878Z"
+    },
+    {
+      "stepId": "secretaria-fechamento_financeiro-01",
+      "persona": "secretaria",
+      "stage": "fechamento_financeiro",
+      "title": "Impossibilidade de conferência financeira em nome dos profissionais pela Secretária",
+      "action": "Abrir Fechamento Mensal logada como SECRETARY",
+      "expected": "Permitir selecionar fisioterapeutas para emitir relatórios de faturamento",
+      "observed": "Cabeçalho travado sem seletor de profissional e exibindo fallback fictício (\"Meu Fechamento Mensal Visão individual e demonstrativo de honorários de Dr. Felipe Brandão Moura (CREFITO-2/ES 22.340-F)\")",
+      "outcome": "BLOQUEIO",
+      "durationMs": 633,
+      "url": "https://projetosaude-gamma.vercel.app/",
+      "httpErrors": [
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/cloud-state/settlement_manual_cmvcqpj2r000h1086pxv0a318",
+          "status": 403,
+          "method": "GET"
+        },
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/cloud-state/settlement_deleted_cmvcqpj2r000h1086pxv0a318",
+          "status": 403,
+          "method": "GET"
+        },
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/cloud-state/settlement_overrides_cmvcqpj2r000h1086pxv0a318",
+          "status": 403,
+          "method": "GET"
+        },
+        {
+          "url": "https://projetosaude-gamma.vercel.app/api/scheduler/cloud-state/pricing_rules_cmvcqpj2r000h1086pxv0a318",
+          "status": 403,
+          "method": "GET"
+        }
+      ],
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 403 ()"
+      ],
+      "screenshot": "docs/staging-simulation/screenshots/secretaria_fechamento_financeiro_01.png",
+      "timestamp": "2026-12-23T11:46:10.578Z"
+    }
+  ],
+  "bugs": [
+    {
+      "id": "BUG-01",
+      "severity": "Crítico",
+      "persona": "secretaria",
+      "stage": "login",
+      "title": "Papel SECRETARY inexistente no backend e tratado como terapeuta sem ID no frontend",
+      "stepsToReproduce": [
+        "Autenticar em https://projetosaude-gamma.vercel.app com usuário de role \"SECRETARY\".",
+        "Observar o cabeçalho (\"Meus Pacientes: ...\") e tentar listar pacientes, abrir Planejador Mensal, agendar sessão ou abrir Fechamento Mensal."
+      ],
+      "expected": "Secretária autenticada consegue operar agendas, cadastros e fechamento em nome de profissionais delegados (sem acesso ao conteúdo clínico do prontuário).",
+      "observed": "isTherapistRestrictedUser trata qualquer role !== \"ADMIN\" como terapeuta restrito com professionalId = null. GET /patients e /appointments retornam lista vazia, modal de agendamento exibe \"Nenhum paciente cadastrado\" (bloqueando seleção), POST /patients e chamada direta a POST /evaluate falham com HTTP 403 Forbidden, e Fechamento Mensal exibe fallback fictício de outro profissional (Dr. Felipe Brandão Moura) com 4x HTTP 403.",
+      "impact": "Impede totalmente o trabalho da secretária na plataforma, forçando clínicas a compartilhar senhas de médicos/fisioterapeutas ou conceder role ADMIN (expondo dados clínicos sigilosos e violando LGPD).",
+      "rootCause": "prisma/schema.prisma prevê apenas ADMIN/PROFESSIONAL/PATIENT; src/lib/patientAccess.ts e src/routes/scheduler.routes.ts (resolveCallerAccess) não modelam SECRETARY nem vínculo de delegação.",
+      "evidenceStepIds": [
+        "secretaria-login-01",
+        "secretaria-escala_gestor-01",
+        "secretaria-atendimento_avulso-01",
+        "secretaria-rotina_diaria-01",
+        "secretaria-fechamento_financeiro-01"
+      ]
+    },
+    {
+      "id": "BUG-02",
+      "severity": "Alto",
+      "persona": "secretaria",
+      "stage": "atendimento_avulso",
+      "title": "Falha HTTP 403/500 ao salvar paciente é silenciada na UI, criando registro fantasma apenas no navegador",
+      "stepsToReproduce": [
+        "Logar como usuário sem perfil profissional (ex.: SECRETARY) ou simular erro HTTP 403 em POST /api/scheduler/patients.",
+        "Abrir \"+ Novo Paciente\", preencher nome e clicar em \"Cadastrar Paciente\"."
+      ],
+      "expected": "Modal deve exibir mensagem de erro clara e impedir fechamento quando o backend rejeitar a gravação.",
+      "observed": "POST /api/scheduler/patients retorna HTTP 403 Forbidden, mas handleSavePatient em App.jsx executa setPatients() otimista antes da requisição e ignora silenciosamente !res.ok, fechando o modal e exibindo paciente inexistente apenas no estado local.",
+      "impact": "Profissional ou secretária acredita que cadastrou o paciente na nuvem, mas o dado desaparece ao trocar de dispositivo e gera erros 403/400 subsequentes ao tentar agendar.",
+      "rootCause": "App.jsx (handleSavePatient) e NewAppointmentModal.jsx (handleSubmit) aplicam atualização otimista sem tratar status 401/403/500 nem reverter o estado local.",
+      "evidenceStepIds": [
+        "secretaria-atendimento_avulso-01"
+      ]
+    },
+    {
+      "id": "BUG-03",
+      "severity": "Alto",
+      "persona": "gestor",
+      "stage": "login",
+      "title": "Botão de Acesso Rápido \"Dr. Lucas Silveira\" retorna 401 e rótulo de \"Dr. Felipe Brandão\" diverge do banco",
+      "stepsToReproduce": [
+        "Acessar https://projetosaude-gamma.vercel.app e clicar em \"Entrar\".",
+        "Inspecionar o card \"Acesso Rápido da Equipe Oficial (Nuvem)\" e clicar no botão \"Dr. Lucas Silveira\"."
+      ],
+      "expected": "Todos os atalhos de acesso rápido exibidos na tela de login devem corresponder a contas válidas e com especialidade/conselho fiéis ao banco.",
+      "observed": "Botão \"Dr. Lucas Silveira\" dispara POST /api/auth/login para lucas.silveira@omnihome.med.br e recebe HTTP 401 Unauthorized; botão \"Dr. Felipe Brandão\" exibe \"(Cardiologia • CRM-ES 12.345)\" enquanto no banco consta Fisioterapia Motora • CREFITO-2/ES 22.340-F.",
+      "impact": "Gera falha imediata na primeira impressão de avaliadores e novos usuários que tentam testar o sistema via acesso rápido.",
+      "rootCause": "Botões hardcoded em src/components/LoginModal.jsx desalinhados com o seed atual da Grande Vitória (prisma/seed.ts).",
+      "evidenceStepIds": [
+        "gestor-login-02"
+      ]
+    },
+    {
+      "id": "BUG-04",
+      "severity": "Alto",
+      "persona": "fisio_escala",
+      "stage": "fechamento_financeiro",
+      "title": "Fechamento Mensal e Planejador Mensal iniciam travados em Outubro/2026 em vez do mês corrente (Dezembro/2026)",
+      "stepsToReproduce": [
+        "Concluir atendimentos na data atual (Dezembro/2026).",
+        "Abrir \"Fechamento Mensal\" ou \"Planejador Mensal\" no menu lateral."
+      ],
+      "expected": "Ambos os módulos devem inicializar automaticamente na competência atual (mês/ano corrente do sistema).",
+      "observed": "MonthlyFinancialSettlementView inicia com selectedMonth=10 / selectedYear=2026 (Outubro/2026) e MonthlyScalePlannerView inicia com selectedMonth=\"2026-10\", exibindo lista vazia de atendimentos realizados no mês corrente até que o usuário troque manualmente o seletor.",
+      "impact": "Fisioterapeuta apressado abre o fechamento após atender no dia, vê \"Nenhum atendimento com check-in realizado neste mês\" e acha que seus atendimentos sumiram.",
+      "rootCause": "Estados iniciais hardcoded (\"2026-10\" e useState(10) / useState(2026)) em MonthlyScalePlannerView.jsx e MonthlyFinancialSettlementView.jsx em vez de new Date().",
+      "evidenceStepIds": [
+        "gestor-escala_gestor-02",
+        "gestor-fechamento_financeiro-01",
+        "fisio_escala-fechamento_financeiro-01"
+      ]
+    },
+    {
+      "id": "BUG-05",
+      "severity": "Alto",
+      "persona": "fisio_escala",
+      "stage": "rotina_diaria",
+      "title": "Prontuário/Evolução clínica (VoiceEvolutionModal) é salvo apenas no localStorage do navegador sem persistência no PostgreSQL",
+      "stepsToReproduce": [
+        "Concluir uma sessão na Rota do Dia e abrir \"Gravar Áudio / Ver Evolução\".",
+        "Preencher evolução SOAP (ou usar atalho rápido) e clicar em \"Salvar no Prontuário\".",
+        "Inspecionar chamadas de rede e localStorage (omnihome_evolutions_v3)."
+      ],
+      "expected": "Evoluções clínicas do prontuário devem ser gravadas no banco de dados PostgreSQL com trilha de auditoria e sincronização cross-device.",
+      "observed": "A evolução aparece na aba Histórico e é gravada exclusivamente em localStorage.omnihome_evolutions_v3, sem nenhuma chamada POST para API de prontuário no backend.",
+      "impact": "Se o fisioterapeuta evolui o paciente no celular em campo e depois abre o computador da clínica (ou limpa cache), toda a evolução clínica desaparece.",
+      "rootCause": "App.jsx mantém evolutions apenas em React state + localStorage (omnihome_evolutions_v3), sem tabela/endpoint de evoluções clínicas acoplado ao VoiceEvolutionModal.",
+      "evidenceStepIds": [
+        "fisio_escala-rotina_diaria-02",
+        "fisio_avulso-rotina_diaria-01"
+      ]
+    },
+    {
+      "id": "BUG-06",
+      "severity": "Crítico",
+      "persona": "gestor",
+      "stage": "login",
+      "title": "Endpoint público /api/auth/register permite autocadastro com role=ADMIN e rotas /professionals são abertas sem JWT",
+      "stepsToReproduce": [
+        "Empírico (staging): enviar POST /api/auth/register sem token informando role: \"ADMIN\" e chamar GET /api/scheduler/professionals sem header Authorization.",
+        "Inspeção estática (origin/main: src/routes/scheduler.routes.ts): verificar ausência de preHandler authenticate/requireRole(\"ADMIN\") em POST /professionals, PATCH /professionals/:id e DELETE /professionals/:id."
+      ],
+      "expected": "Cadastro público deve restringir criação de usuários privilegiados (ADMIN) e todos os endpoints de equipe (/professionals) devem exigir JWT adequado.",
+      "observed": "Empiricamente em staging: POST /api/auth/register aceita role: \"ADMIN\" diretamente no payload público e emite JWT administrativo, enquanto GET /api/scheduler/professionals retorna HTTP 200 (20 registros) sem JWT. Por inspeção estática em origin/main (não mutada no staging por higiene): POST/PATCH/DELETE /api/scheduler/professionals também não possuem preHandler authenticate/requireRole.",
+      "impact": "Risco grave de segurança e exposição de dados (qualquer pessoa na internet poderia criar conta ADMIN, listar profissionais ou alterar/remover membros da equipe).",
+      "rootCause": "src/routes/auth.routes.ts aceita role arbitrário de RegisterSchema sem whitelist; src/routes/scheduler.routes.ts não aplica preHandler authenticate/requireRole(\"ADMIN\") em /professionals.",
+      "evidenceStepIds": [
+        "gestor-login-03"
+      ]
+    },
+    {
+      "id": "BUG-07",
+      "severity": "Alto",
+      "persona": "gestor",
+      "stage": "escala_gestor",
+      "title": "Botão \"Enviar para a Agenda\" dispara POST /api/scheduler/monthly-plan/commit em duplicidade e cria sessões repetidas",
+      "stepsToReproduce": [
+        "Gerar uma escala mensal no Planejador Mensal como gestor.",
+        "Clicar uma única vez no botão \"📅 Enviar para a Agenda\" e inspecionar as requisições de rede e a agenda gerada."
+      ],
+      "expected": "Um único clique deve enviar apenas uma requisição POST /api/scheduler/monthly-plan/commit.",
+      "observed": "handleCommitScale chama handleSaveScaleExplicitly() (que dispara onCommitScaleToAppointments) e em seguida chama onCommitScaleToAppointments novamente, disparando dois commits paralelos e duplicando cada sessão da escala no PostgreSQL.",
+      "impact": "Duplica todas as sessões planejadas na agenda do fisioterapeuta e infla artificialmente horas e faturamento se o profissional não excluir as duplicatas manualmente.",
+      "rootCause": "src/components/MonthlyScalePlannerView.jsx (handleCommitScale chama handleSaveScaleExplicitly() + onCommitScaleToAppointments() em sequência sem guarda de idempotência).",
+      "evidenceStepIds": [
+        "gestor-escala_gestor-03"
+      ]
+    },
+    {
+      "id": "BUG-08",
+      "severity": "Médio",
+      "persona": "fisio_escala",
+      "stage": "atendimento_avulso",
+      "title": "Criação de sessão avulsa dispara POST /api/scheduler/appointments duas vezes e gera erro 400 espúrio de conflito",
+      "stepsToReproduce": [
+        "Logar como fisioterapeuta (ex.: Dr. Gabriel ou autônomo) e abrir \"+ Nova Sessão Domiciliar\".",
+        "Preencher paciente, data e horário viável e clicar em \"Salvar e Agendar Sessão\" monitorando a aba Network."
+      ],
+      "expected": "Frontend deve enviar apenas um POST /api/scheduler/appointments e receber HTTP 201 Created.",
+      "observed": "NewAppointmentModal envia o primeiro POST /api/scheduler/appointments (201 Created) e em seguida chama onSaveAppointment(newApt), onde App.jsx dispara um segundo POST /api/scheduler/appointments para o mesmo horário/profissional, recebendo HTTP 400 Bad Request por conflito consigo mesmo.",
+      "impact": "Gera erros 400 silenciosos em toda criação de atendimento avulso, polui logs e pode causar inconsistência de ID se houver falha parcial.",
+      "rootCause": "Duplicidade entre NewAppointmentModal.jsx (handleSubmit faz fetch POST /appointments) e App.jsx (handleSaveAppointment faz outro fetch POST /appointments sem checar se já foi persistido).",
+      "evidenceStepIds": [
+        "fisio_escala-atendimento_avulso-01",
+        "fisio_avulso-atendimento_avulso-01"
+      ]
+    }
+  ],
+  "uxFrictions": [
+    {
+      "id": "UX-01",
+      "persona": "gestor",
+      "stage": "escala_gestor",
+      "friction": "Planejador Mensal apresenta 5 sub-abas, dezenas de presets de horário, bloqueios, fixações e janela flutuante de IA logo na abertura, gerando sobrecarga cognitiva.",
+      "proposal": "Criar um modo \"Escala Rápida (3 passos)\" por padrão — 1) Selecionar Pacientes/Terapeutas, 2) Gerar e Conferir Grade, 3) Publicar — recolhendo bloqueios avançados e copiloto IA em painel secundário.",
+      "justification": "Gestores de saúde na correria precisam fechar a grade em poucos minutos sem decifrar termos técnicos como \"janelas variáveis\" ou navegar em 5 abas.",
+      "evidenceStepIds": [
+        "gestor-escala_gestor-02"
+      ]
+    },
+    {
+      "id": "UX-02",
+      "persona": "fisio_escala",
+      "stage": "atendimento_avulso",
+      "friction": "Na Agenda & Deslocamento e na Rota do Dia, sessões vindas da escala do gestor e sessões avulsas criadas pelo fisioterapeuta têm aparência quase idêntica e não oferecem botão direto para editar/reagendar horário.",
+      "proposal": "Adicionar selo visual claro (\"Escala Clínica\" vs \"Atendimento Avulso\") nos cards e incluir botão direto \"Editar / Reagendar\" com pré-validação de rota.",
+      "justification": "Fisioterapeutas que conciliam escala e pacientes próprios precisam bater o olho na agenda do celular e distinguir imediatamente o que é contrato da clínica do que é particular, além de reagendar com 1 toque.",
+      "evidenceStepIds": [
+        "fisio_escala-atendimento_avulso-02",
+        "fisio_escala-rotina_diaria-01"
+      ]
+    },
+    {
+      "id": "UX-03",
+      "persona": "fisio_escala",
+      "stage": "fechamento_financeiro",
+      "friction": "Filtro padrão \"Apenas com Check-in\" somado à competência travada em Outubro/2026 faz o fechamento parecer vazio para quem esqueceu de clicar em check-in no trânsito ou atende no mês atual.",
+      "proposal": "Inicializar sempre no mês/ano corrente, exibir banner claro com contagem de sessões pendentes de check-in (\"Você tem X sessões agendadas ainda sem check-in — clique para revisar\") e manter filtro de mês em destaque.",
+      "justification": "Profissionais com pouca afinidade tecnológica desistem ao ver uma tabela vazia (\"Nenhum atendimento neste mês\") sem entender que precisam trocar o mês ou habilitar a prévia.",
+      "evidenceStepIds": [
+        "fisio_escala-fechamento_financeiro-01"
+      ]
+    },
+    {
+      "id": "UX-04",
+      "persona": "fisio_avulso",
+      "stage": "login",
+      "friction": "Aba de cadastro de profissional exige endereço/mapa, cores e múltiplas especialidades num formulário longo; além disso, senhas simples são silenciosamente alteradas com sufixo \"Doc@2026\" no frontend sem avisar qual senha ficou valendo.",
+      "proposal": "Simplificar o primeiro acesso em 2 etapas (Dados essenciais + Senha clara com feedback em tempo real antes de enviar) e exibir resumo explícito das credenciais antes de fechar o modal.",
+      "justification": "Um fisioterapeuta com pressa entre atendimentos não consegue lembrar de uma senha que foi modificada silenciosamente pelo sistema e ficará bloqueado no próximo login.",
+      "evidenceStepIds": [
+        "fisio_avulso-login-01"
+      ]
+    },
+    {
+      "id": "UX-05",
+      "persona": "secretaria",
+      "stage": "atendimento_avulso",
+      "friction": "Não existe perfil de Secretária com seletor explícito \"Atuando em nome de: Dr(a). X\" que permita agendar, confirmar presença e emitir faturamento sem expor notas clínicas sigilosas.",
+      "proposal": "Implementar role SECRETARY com seletor de delegação no topo (\"Operando agenda de...\") e permissões restritas a cadastro, agendamento, status operacional e fechamento financeiro (ocultando prontuário SOAP).",
+      "justification": "Na prática das clínicas, quem agenda e confere guias/valores é a secretária; obrigá-la a usar login de administrador ou do médico gera retrabalho, confusão de telas e risco jurídico.",
+      "evidenceStepIds": [
+        "secretaria-login-01",
+        "secretaria-atendimento_avulso-01",
+        "secretaria-fechamento_financeiro-01"
+      ]
+    },
+    {
+      "id": "UX-06",
+      "persona": "fisio_escala",
+      "stage": "rotina_diaria",
+      "friction": "Na rotina em campo sem microfone funcional (ou ambiente barulhento/navegador bloqueado), o modal de evolução por voz foca fortemente no botão de microfone e esconde que o usuário pode apenas tocar nos chips rápidos ou digitar o SOAP direto.",
+      "proposal": "Exibir orientação explícita acima dos campos (\"Sem áudio agora? Toque nos botões rápidos abaixo ou preencha o SOAP manualmente\") e avisar quando a permissão de microfone estiver indisponível.",
+      "justification": "Em atendimentos domiciliares corridos ou em celulares com permissão negada, o profissional precisa concluir a evolução em segundos sem achar que a tela quebrou porque o áudio não gravou.",
+      "evidenceStepIds": [
+        "fisio_escala-rotina_diaria-02",
+        "fisio_escala-rotina_diaria-03"
+      ]
+    }
+  ],
+  "cleanup": {
+    "deletedPatients": [
+      "cmy02fjfc001j10fa5j0gpj89",
+      "cmy02g2k900008110hd3q0mjm",
+      "cmy02gpxk0002tkpvl5awuoes"
+    ],
+    "deletedAppointments": [
+      "cmy02fpi1002h8axbw1v31khx",
+      "cmy02g58v00048110xnh5uvd9",
+      "cmy02fpi6002j8axbiu83irnl",
+      "cmy02fpi9002l8axbcw3smhk1",
+      "cmy02fpib002n8axbznfdes6b",
+      "cmy02fpie002p8axbsc7ze1vv",
+      "cmy02fpih002r8axbzzpizit5",
+      "cmy02fpij002t8axbomowwciu",
+      "cmy02grye0006tkpvmdv02gyt",
+      "cmy02fpim002v8axbsbbydoby",
+      "cmy02fpip002x8axbuhuhky1u",
+      "cmy02fpir002z8axb7kwks5bm"
+    ],
+    "deletedProfessionals": [
+      "cmy02gior0001tkpv4l078kwa"
+    ],
+    "restoredCloudStateKeys": [
+      "monthly_scale_state",
+      "monthly_scale_state_v4",
+      "fixed_appointments",
+      "pricing_rules_cmvcqpgqv00011086owth0nqm",
+      "settlement_overrides_cmvcqpgqv00011086owth0nqm",
+      "settlement_manual_cmvcqpgqv00011086owth0nqm",
+      "settlement_deleted_cmvcqpgqv00011086owth0nqm"
+    ],
+    "reusedDeterministicUsers": [
+      "sim.e2e.gestor@omnihome.med.br",
+      "sim.e2e.secretaria@omnihome.med.br"
+    ],
+    "errors": []
+  }
+}

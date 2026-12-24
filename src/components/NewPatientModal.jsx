@@ -13,7 +13,8 @@ import {
   Phone,
   Users,
   Navigation,
-  ExternalLink
+  ExternalLink,
+  AlertCircle
 } from 'lucide-react';
 import {
   resolveAddressCoordinates,
@@ -104,6 +105,8 @@ export default function NewPatientModal({
   const [selectedCareTeamIds, setSelectedCareTeamIds] = useState([]);
 
   const [isGeocoding, setIsGeocoding] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   // Inicializa dados se for modo de edição ou reset se novo
   useEffect(() => {
@@ -198,6 +201,8 @@ export default function NewPatientModal({
     }
     setEditingDocPhoneId(null);
     setTempDocPhone('');
+    setSaving(false);
+    setSubmitError('');
   }, [initialPatientData, isOpen, defaultCareTeamDoctorId, lockCurrentDoctorInCareTeam]);
 
   const triggerGeocode = async (val) => {
@@ -349,68 +354,89 @@ export default function NewPatientModal({
   const handleSubmit = async (e) => {
     e.preventDefault();
     // ÚNICA informação obrigatória: Nome Completo do Paciente!
-    if (!name || !name.trim()) return;
-
-    let coords = patientCoordinates;
-    if (address && address.trim()) {
-      try {
-        const resolved = await resolveAddressCoordinates(address);
-        if (resolved && resolved.latitude && resolved.longitude) {
-          coords = { latitude: resolved.latitude, longitude: resolved.longitude };
-        }
-      } catch {}
+    if (!name || !name.trim()) {
+      setSubmitError('Informe o nome completo do paciente.');
+      return;
     }
 
-    const patientId = initialPatientData?.id || `pat-${Date.now()}`;
+    setSaving(true);
+    setSubmitError('');
 
-    // Formata string de resumo do cuidador mantendo compatibilidade com componentes legados
-    const cleanCaregiverName = caregiver.trim();
-    const cleanCaregiverPhone = caregiverPhone.trim();
-    const formattedCaregiverSummary =
-      cleanCaregiverName && cleanCaregiverPhone && !cleanCaregiverName.includes(cleanCaregiverPhone)
-        ? `${cleanCaregiverName} - Tel: ${cleanCaregiverPhone}`
-        : cleanCaregiverName || (motherName.trim() ? `${motherName.trim()} (Mãe)${motherPhone.trim() ? ` - Tel: ${motherPhone.trim()}` : ''}` : '');
+    try {
+      let coords = patientCoordinates;
+      if (address && address.trim()) {
+        try {
+          const resolved = await resolveAddressCoordinates(address);
+          if (resolved && resolved.latitude && resolved.longitude) {
+            coords = { latitude: resolved.latitude, longitude: resolved.longitude };
+          }
+        } catch {}
+      }
 
-    const newPatient = {
-      id: patientId,
-      name: name.trim(),
-      cpf: cpf.trim() || `000.${Math.floor(100 + Math.random() * 900)}.${Math.floor(100 + Math.random() * 900)}-00`,
-      birthDate: birthDate || '1990-01-01',
-      age: Math.max(1, calculatedAge || 35),
-      isChild: isPediatric,
-      gender: gender || 'Feminino',
-      phone: phone.trim() || '',
-      email: email.trim() || '',
-      address: address.trim() || 'Vitória - ES',
-      accessNotes: accessNotes.trim() || '',
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      motherName: motherName.trim() || '',
-      motherPhone: motherPhone.trim() || '',
-      fatherName: fatherName.trim() || '',
-      fatherPhone: fatherPhone.trim() || '',
-      caregiver: formattedCaregiverSummary,
-      caregiverPhone: cleanCaregiverPhone,
-      demands: demands.length > 0 ? demands : [
-        {
-          id: `dem-${patientId}-1`,
-          therapyType: 'Fisioterapia Cardiorrespiratória & Motora',
-          sessionsPerWeek: 2,
-          durationMinutes: 45,
-          preferredShift: 'morning'
-        }
-      ],
-      careTeamProfessionalIds: selectedCareTeamIds,
-      careTeamMembers: selectedCareTeamIds.map((profId) => ({
-        professionalId: profId,
-        role: 'PRIMARY_CARE',
-        active: true
-      })),
-      avatar: initialPatientData?.avatar || null
-    };
+      const patientId = initialPatientData?.id || `pat-${Date.now()}`;
 
-    onSavePatient(newPatient);
-    onClose();
+      // Formata string de resumo do cuidador mantendo compatibilidade com componentes legados
+      const cleanCaregiverName = caregiver.trim();
+      const cleanCaregiverPhone = caregiverPhone.trim();
+      const formattedCaregiverSummary =
+        cleanCaregiverName && cleanCaregiverPhone && !cleanCaregiverName.includes(cleanCaregiverPhone)
+          ? `${cleanCaregiverName} - Tel: ${cleanCaregiverPhone}`
+          : cleanCaregiverName || (motherName.trim() ? `${motherName.trim()} (Mãe)${motherPhone.trim() ? ` - Tel: ${motherPhone.trim()}` : ''}` : '');
+
+      const newPatient = {
+        id: patientId,
+        name: name.trim(),
+        cpf: cpf.trim() || `000.${Math.floor(100 + Math.random() * 900)}.${Math.floor(100 + Math.random() * 900)}-00`,
+        birthDate: birthDate || '1990-01-01',
+        age: Math.max(1, calculatedAge || 35),
+        isChild: isPediatric,
+        gender: gender || 'Feminino',
+        phone: phone.trim() || '',
+        email: email.trim() || '',
+        address: address.trim() || 'Vitória - ES',
+        accessNotes: accessNotes.trim() || '',
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        motherName: motherName.trim() || '',
+        motherPhone: motherPhone.trim() || '',
+        fatherName: fatherName.trim() || '',
+        fatherPhone: fatherPhone.trim() || '',
+        caregiver: formattedCaregiverSummary,
+        caregiverPhone: cleanCaregiverPhone,
+        demands: demands.length > 0 ? demands : [
+          {
+            id: `dem-${patientId}-1`,
+            therapyType: 'Fisioterapia Cardiorrespiratória & Motora',
+            sessionsPerWeek: 2,
+            durationMinutes: 45,
+            preferredShift: 'morning'
+          }
+        ],
+        careTeamProfessionalIds: selectedCareTeamIds,
+        careTeamMembers: selectedCareTeamIds.map((profId) => ({
+          professionalId: profId,
+          role: 'PRIMARY_CARE',
+          active: true
+        })),
+        avatar: initialPatientData?.avatar || null
+      };
+
+      const result = await onSavePatient(newPatient);
+      if (result && result.success === false) {
+        setSubmitError(
+          result.message || 'Não foi possível salvar o paciente no servidor. Verifique os dados e tente novamente.'
+        );
+        return;
+      }
+
+      onClose();
+    } catch (err) {
+      setSubmitError(
+        err?.message || 'Erro ao conectar com o servidor. O paciente não foi salvo.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -446,6 +472,27 @@ export default function NewPatientModal({
 
         <form onSubmit={handleSubmit}>
           <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {submitError && (
+              <div
+                role="alert"
+                style={{
+                  background: 'var(--danger-subtle, #fef2f2)',
+                  border: '1px solid var(--danger-border, #fecaca)',
+                  color: 'var(--danger, #dc2626)',
+                  borderRadius: '8px',
+                  padding: '0.75rem 0.9rem',
+                  fontSize: '0.84rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem'
+                }}
+              >
+                <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                <span>{submitError}</span>
+              </div>
+            )}
+
             {/* Aviso informativo de campo obrigatório único */}
             <div style={{
               background: 'var(--primary-subtle)',
@@ -1173,11 +1220,15 @@ export default function NewPatientModal({
           </div>
 
           <div className="modal-footer" style={{ marginTop: '1rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancelar
             </button>
-            <button type="submit" className="btn btn-primary" style={{ fontWeight: 700 }}>
-              {initialPatientData ? 'Salvar Alterações na Ficha' : 'Cadastrar Paciente'}
+            <button type="submit" className="btn btn-primary" style={{ fontWeight: 700 }} disabled={saving}>
+              {saving
+                ? 'Salvando...'
+                : initialPatientData
+                ? 'Salvar Alterações na Ficha'
+                : 'Cadastrar Paciente'}
             </button>
           </div>
         </form>

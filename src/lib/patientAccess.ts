@@ -43,8 +43,20 @@ export function isAdminUser(user?: AccessUserLike | null): boolean {
   return (user?.role || '').toUpperCase() === 'ADMIN';
 }
 
+export function isSecretaryUser(user?: AccessUserLike | null): boolean {
+  return (user?.role || '').toUpperCase() === 'SECRETARY';
+}
+
+export function isOperationalManagerUser(user?: AccessUserLike | null): boolean {
+  return isAdminUser(user) || isSecretaryUser(user);
+}
+
+export function canAccessClinicalRecords(user?: AccessUserLike | null): boolean {
+  return Boolean(user && !isSecretaryUser(user));
+}
+
 export function isTherapistRestrictedUser(user?: AccessUserLike | null): boolean {
-  return Boolean(user && !isAdminUser(user));
+  return Boolean(user && !isAdminUser(user) && !isSecretaryUser(user));
 }
 
 export function resolveUserProfessionalId(

@@ -299,7 +299,8 @@ describe('Therapist Patient Isolation - HTTP API & DB Integration', () => {
       { method: 'GET' as const, url: '/api/scheduler/fixed-appointments' },
       { method: 'GET' as const, url: '/api/scheduler/cloud-state/monthly_scale_state' },
       { method: 'GET' as const, url: '/api/scheduler/cloud-state/patients_extended_metadata' },
-      { method: 'GET' as const, url: `/api/scheduler/cloud-state/pricing_rules_${profAId}` }
+      { method: 'GET' as const, url: `/api/scheduler/cloud-state/pricing_rules_${profAId}` },
+      { method: 'POST' as const, url: '/api/scheduler/professionals' }
     ];
 
     for (const ep of endpoints) {
@@ -464,6 +465,7 @@ describe('Therapist Patient Isolation - HTTP API & DB Integration', () => {
     const createProfRes = await server.inject({
       method: 'POST',
       url: '/api/scheduler/professionals',
+      headers: { Authorization: `Bearer ${adminToken}` },
       payload: {
         name: 'Terapeuta Direto Novo',
         email: newDirectEmail,

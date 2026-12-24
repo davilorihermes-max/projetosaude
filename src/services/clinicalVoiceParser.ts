@@ -45,7 +45,7 @@ export function extractVitalsFromSpokenText(rawText: string): ClinicalVitals {
   const norm = normalize(rawText);
 
   // 1. SpO2 / Saturação
-  const spo2ExplicitMatch = norm.match(/(?:saturacao|saturando|spo2)\s*(?:de|em|com)?\s*(\d{2,3})%?/);
+  const spo2ExplicitMatch = norm.match(/\b(?:saturacao|saturando|spo2)\s*(?:de|em|com)?\s*(\d{2,3})%?/);
   if (spo2ExplicitMatch && spo2ExplicitMatch[1]) {
     const val = parseInt(spo2ExplicitMatch[1], 10);
     if (val >= 70 && val <= 100) {
@@ -57,7 +57,7 @@ export function extractVitalsFromSpokenText(rawText: string): ClinicalVitals {
 
   // 2. Pressão Arterial (PA)
   // Formatos: "12 por 8", "120 por 80", "12/8", "120/80", "13x8", "12x8"
-  const paMatch = norm.match(/(?:pa|pressao(?:\s+arterial)?)\s*(?:de|em|com)?\s*(\d{1,3})\s*(?:por|\/|x|de)\s*(\d{1,3})/);
+  const paMatch = norm.match(/\b(?:pa|pressao(?:\s+arterial)?)\s*(?:de|em|com)?\s*(\d{1,3})\s*(?:por|\/|x|de)\s*(\d{1,3})/);
   if (paMatch) {
     let sys = parseInt(paMatch[1], 10);
     let dia = parseInt(paMatch[2], 10);
@@ -69,7 +69,7 @@ export function extractVitalsFromSpokenText(rawText: string): ClinicalVitals {
   }
 
   // 3. Frequência Cardíaca (FC)
-  const fcMatch = norm.match(/(?:fc|frequencia(?:\s+cardiaca)?|pulso|batimentos?)\s*(?:de|em|com)?\s*(\d{2,3})/);
+  const fcMatch = norm.match(/\b(?:fc|frequencia(?:\s+cardiaca)?|pulso|batimentos?)\s*(?:de|em|com)?\s*(\d{2,3})/);
   if (fcMatch && fcMatch[1]) {
     const fcVal = parseInt(fcMatch[1], 10);
     if (fcVal >= 40 && fcVal <= 220) {
@@ -80,7 +80,7 @@ export function extractVitalsFromSpokenText(rawText: string): ClinicalVitals {
   }
 
   // 4. Temperatura
-  const tempMatch = norm.match(/(?:temp|temperatura)\s*(?:de|em|com)?\s*(\d{2}(?:[.,]\d)?)/);
+  const tempMatch = norm.match(/\b(?:temp|temperatura)\s*(?:de|em|com)?\s*(\d{2}(?:[.,]\d)?)/);
   if (tempMatch && tempMatch[1]) {
     const tempVal = parseFloat(tempMatch[1].replace(',', '.'));
     if (tempVal >= 34 && tempVal <= 43) {
@@ -91,7 +91,7 @@ export function extractVitalsFromSpokenText(rawText: string): ClinicalVitals {
   }
 
   // 5. Glicemia
-  const glicMatch = norm.match(/(?:glicemia|destro|hgt|glicose)\s*(?:de|em|com)?\s*(\d{2,3})/);
+  const glicMatch = norm.match(/\b(?:glicemia|destro|hgt|glicose)\s*(?:de|em|com)?\s*(\d{2,3})/);
   if (glicMatch && glicMatch[1]) {
     const glicVal = parseInt(glicMatch[1], 10);
     if (glicVal >= 40 && glicVal <= 500) {
@@ -128,12 +128,12 @@ export function parseClinicalVoiceNote(
   // -------------------------------------------------------------
   // Detecção de Palavras-Chave Clínicas & Condutas
   // -------------------------------------------------------------
-  const isEstavel = norm.includes('estavel') || norm.includes('bem') || norm.includes('tranquilo') || norm.includes('calmo');
-  const isLucido = norm.includes('lucido') || norm.includes('orientado') || norm.includes('consciente');
-  const isColaborativo = norm.includes('colaborativo') || norm.includes('responsivo') || norm.includes('receptivo');
+  const isEstavel = norm.includes('estavel') || /\bbem\b/.test(norm) || /\btranquil[oa]\b/.test(norm) || /\bcalm[oa]\b/.test(norm);
+  const isLucido = /\blucid[oa]\b/.test(norm) || /\borientad[oa]\b/.test(norm) || /\bconsciente\b/.test(norm);
+  const isColaborativo = /\bcolaborativ[oa]\b/.test(norm) || /\bresponsiv[oa]\b/.test(norm) || /\breceptiv[oa]\b/.test(norm);
   const semDor = norm.includes('sem dor') || norm.includes('sem queixas') || norm.includes('sem queixa');
-  const temDor = norm.includes('com dor') || norm.includes('queixa de dor') || norm.includes('algico');
-  const isAfebril = norm.includes('afebril') || vitals.temperature === 36.5;
+  const temDor = norm.includes('com dor') || norm.includes('queixa de dor') || /\balgic[oa]\b/.test(norm);
+  const isAfebril = /\bafebril\b/.test(norm) || vitals.temperature === 36.5;
 
   if (isEstavel) detectedKeywords.push('Quadro Estável');
   if (isLucido) detectedKeywords.push('Lúcido / Orientado');
@@ -146,10 +146,10 @@ export function parseClinicalVoiceNote(
   // Condutas específicas faladas
   const condutaSentado = norm.includes('sentado') || norm.includes('sedestacao') || norm.includes('poltrona');
   const condutaMobilizacao = norm.includes('mobilizacao') || norm.includes('mobilizar') || norm.includes('cinesioterapia') || norm.includes('membro') || norm.includes('membros');
-  const condutaMarcha = norm.includes('marcha') || norm.includes('deambulacao') || norm.includes('caminhada') || norm.includes('passos');
-  const condutaRespiratoria = norm.includes('respiratoria') || norm.includes('reexpansao') || norm.includes('higiene bronquica') || norm.includes('aspiracao');
-  const condutaAlongamento = norm.includes('alongamento') || norm.includes('alongar');
-  const condutaOrientacao = norm.includes('orientado') || norm.includes('orientacao') || norm.includes('cuidador') || norm.includes('familia') || norm.includes('decubito');
+  const condutaMarcha = /\bmarcha\b/.test(norm) || /\bdeambulacao\b/.test(norm) || /\bcaminhada\b/.test(norm) || /\bpassos\b/.test(norm);
+  const condutaRespiratoria = /\brespiratoria\b/.test(norm) || /\breexpansao\b/.test(norm) || norm.includes('higiene bronquica') || /\baspiracao\b/.test(norm);
+  const condutaAlongamento = /\balongamento\b/.test(norm) || /\balongar\b/.test(norm);
+  const condutaOrientacao = /\borientad[oa]\b/.test(norm) || /\borientacao\b/.test(norm) || /\bcuidador[a]?\b/.test(norm) || /\bfamilia\b/.test(norm) || /\bdecubito\b/.test(norm);
 
   if (condutaSentado) detectedKeywords.push('Sedestação / Sentado');
   if (condutaMobilizacao) detectedKeywords.push('Mobilização de Membros');
@@ -223,8 +223,8 @@ export function parseClinicalVoiceNote(
   const planParts: string[] = [];
   const summarizedItems: string[] = [];
 
-  // Se a profissional falou explicitamente "conduta: ..." ou "foi feito: ...", priorizamos extrair o trecho
-  const condutaExplicit = clean.match(/(?:conduta|realizado|feito|plano|procedimentos?)\s*[:=-]?\s*([^.]+)/i);
+  // Se a profissional falou explicitamente "conduta: ..." ou "foi feito: ...", priorizamos extrair o trecho sem recortar palavras no meio
+  const condutaExplicit = clean.match(/\b(?:conduta|realizado|feito|plano|procedimentos?)\s*[:=-]?\s*([^.]+)/i);
   const rawConductSnippet = condutaExplicit ? condutaExplicit[1].trim() : '';
 
   if (condutaSentado) {

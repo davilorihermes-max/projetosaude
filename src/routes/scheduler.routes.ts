@@ -1,7 +1,7 @@
 import { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { SchedulingService } from '../services/SchedulingService.js';
-import { authenticate, authenticateOptional } from '../middlewares/auth.js';
+import { authenticate, authenticateOptional, requireRole } from '../middlewares/auth.js';
 import { prisma } from '../lib/prisma.js';
 import { parseClinicalVoiceNote } from '../services/clinicalVoiceParser.js';
 import { filterMonthlyScaleStateForProfessional } from '../lib/patientAccess.js';
@@ -9,8 +9,15 @@ import {
   getPatientsExtendedMap,
   upsertPatientExtendedMeta,
   getProfessionalsExtendedMap,
-  upsertProfessionalExtendedMeta
+  upsertProfessionalExtendedMeta,
+  getSecretaryDelegationsMap,
+  upsertSecretaryDelegation
 } from '../lib/extendedMetadata.js';
+import {
+  listClinicalEvolutions,
+  saveClinicalEvolution,
+  ClinicalEvolutionRecord
+} from '../lib/clinicalEvolutionsStore.js';
 
 interface EvaluateBody {
   professionalId: string;
@@ -22,7 +29,10 @@ interface EvaluateBody {
 interface CallerAccess {
   isAuthenticated: boolean;
   isAdmin: boolean;
+  isSecretary: boolean;
+  userId: string | null;
   professionalId: string | null;
+  delegatedProfessionalIds: string[] | null;
 }
 
 const PROFESSIONAL_CLOUD_STATE_PREFIXES = [
@@ -31,6 +41,12 @@ const PROFESSIONAL_CLOUD_STATE_PREFIXES = [
   'settlement_manual_',
   'settlement_deleted_'
 ];
+
+const ADMIN_ONLY_CLOUD_STATE_KEYS = new Set([
+  'patients_extended_metadata',
+  'clinical_evolutions_store',
+  'secretary_delegations_metadata'
+]);
 
 function extractProfessionalKeyOwner(key: string): string | null {
   for (const prefix of PROFESSIONAL_CLOUD_STATE_PREFIXES) {
@@ -42,12 +58,54 @@ function extractProfessionalKeyOwner(key: string): string | null {
   return null;
 }
 
+function hasUnrestrictedOperationalScope(access: CallerAccess): boolean {
+  return access.isAdmin || (access.isSecretary && access.delegatedProfessionalIds === null);
+}
+
+function canAccessProfessionalScope(access: CallerAccess, profId: string | null | undefined): boolean {
+  if (access.isAdmin) return true;
+  if (!profId) return false;
+  if (access.isSecretary) {
+    return access.delegatedProfessionalIds === null || access.delegatedProfessionalIds.includes(profId);
+  }
+  return Boolean(access.professionalId && access.professionalId === profId);
+}
+
 async function resolveCallerAccess(request: FastifyRequest): Promise<CallerAccess> {
   if (!request.user) {
-    return { isAuthenticated: false, isAdmin: false, professionalId: null };
+    return {
+      isAuthenticated: false,
+      isAdmin: false,
+      isSecretary: false,
+      userId: null,
+      professionalId: null,
+      delegatedProfessionalIds: null
+    };
   }
-  if ((request.user.role || '').toUpperCase() === 'ADMIN') {
-    return { isAuthenticated: true, isAdmin: true, professionalId: null };
+  const roleUpper = (request.user.role || '').toUpperCase();
+  if (roleUpper === 'ADMIN') {
+    return {
+      isAuthenticated: true,
+      isAdmin: true,
+      isSecretary: false,
+      userId: request.user.userId,
+      professionalId: null,
+      delegatedProfessionalIds: null
+    };
+  }
+  if (roleUpper === 'SECRETARY') {
+    const delegationsMap = await getSecretaryDelegationsMap();
+    const delegated = Object.prototype.hasOwnProperty.call(delegationsMap, request.user.userId)
+      ? delegationsMap[request.user.userId]
+      : null;
+    return {
+      isAuthenticated: true,
+      isAdmin: false,
+      isSecretary: true,
+      userId: request.user.userId,
+      professionalId: null,
+      delegatedProfessionalIds: Array.isArray(delegated) ? delegated : null
+    };
   }
   const prof = await prisma.professional.findFirst({
     where: { userId: request.user.userId },
@@ -56,18 +114,22 @@ async function resolveCallerAccess(request: FastifyRequest): Promise<CallerAcces
   return {
     isAuthenticated: true,
     isAdmin: false,
-    professionalId: prof?.id || null
+    isSecretary: false,
+    userId: request.user.userId,
+    professionalId: prof?.id || null,
+    delegatedProfessionalIds: null
   };
 }
 
-async function getAllowedPatientIdsFromDb(professionalId: string): Promise<Set<string>> {
+async function getAllowedPatientIdsForProfessionals(professionalIds: string[]): Promise<Set<string>> {
+  if (professionalIds.length === 0) return new Set();
   const [careTeamRows, appointmentRows] = await Promise.all([
     prisma.careTeamMember.findMany({
-      where: { professionalId, active: true },
+      where: { professionalId: { in: professionalIds }, active: true },
       select: { patientId: true }
     }),
     prisma.appointment.findMany({
-      where: { professionalId, status: { not: 'CANCELLED' } },
+      where: { professionalId: { in: professionalIds }, status: { not: 'CANCELLED' } },
       select: { patientId: true },
       distinct: ['patientId']
     })
@@ -76,6 +138,10 @@ async function getAllowedPatientIdsFromDb(professionalId: string): Promise<Set<s
   for (const row of careTeamRows) allowed.add(row.patientId);
   for (const row of appointmentRows) allowed.add(row.patientId);
   return allowed;
+}
+
+async function getAllowedPatientIdsFromDb(professionalId: string): Promise<Set<string>> {
+  return getAllowedPatientIdsForProfessionals([professionalId]);
 }
 
 async function canProfessionalAccessPatient(professionalId: string, patientId: string): Promise<boolean> {
@@ -90,6 +156,76 @@ async function canProfessionalAccessPatient(professionalId: string, patientId: s
     })
   ]);
   return Boolean(ct || apt);
+}
+
+async function canSecretaryAccessPatient(access: CallerAccess, patientId: string): Promise<boolean> {
+  if (!access.isSecretary) return false;
+  if (access.delegatedProfessionalIds === null) return true;
+  if (access.delegatedProfessionalIds.length === 0) return false;
+  const [ct, apt] = await Promise.all([
+    prisma.careTeamMember.findFirst({
+      where: { professionalId: { in: access.delegatedProfessionalIds }, patientId, active: true },
+      select: { id: true }
+    }),
+    prisma.appointment.findFirst({
+      where: { professionalId: { in: access.delegatedProfessionalIds }, patientId, status: { not: 'CANCELLED' } },
+      select: { id: true }
+    })
+  ]);
+  return Boolean(ct || apt);
+}
+
+function filterMonthlyScaleStateForDelegatedProfessionals(
+  scaleState: Record<string, any> | null | undefined,
+  delegatedProfIds: string[],
+  allowedPatientIds: Set<string>
+) {
+  if (!scaleState || typeof scaleState !== 'object') return null;
+  const profSet = new Set(delegatedProfIds.map(String));
+  const rawScaleResult = scaleState.scaleResult;
+  return {
+    ...scaleState,
+    patientsWithDemands: Array.isArray(scaleState.patientsWithDemands)
+      ? scaleState.patientsWithDemands.filter((p: any) => {
+          const pid = p?.patientId || p?.id;
+          return Boolean(pid && allowedPatientIds.has(String(pid)));
+        })
+      : [],
+    careTeams: Array.isArray(scaleState.careTeams)
+      ? scaleState.careTeams.filter((ct: any) => Boolean(ct?.patientId && allowedPatientIds.has(String(ct.patientId))))
+      : [],
+    fixedAppointments: Array.isArray(scaleState.fixedAppointments)
+      ? scaleState.fixedAppointments.filter(
+          (fa: any) =>
+            fa &&
+            profSet.has(String(fa.professionalId || '')) &&
+            (!fa.patientId || allowedPatientIds.has(String(fa.patientId)))
+        )
+      : [],
+    scaleResult: rawScaleResult
+      ? {
+          ...rawScaleResult,
+          plannedSessions: Array.isArray(rawScaleResult.plannedSessions)
+            ? rawScaleResult.plannedSessions.filter(
+                (s: any) =>
+                  s &&
+                  profSet.has(String(s.professionalId || '')) &&
+                  (!s.patientId || allowedPatientIds.has(String(s.patientId)))
+              )
+            : [],
+          bottlenecks: Array.isArray(rawScaleResult.bottlenecks)
+            ? rawScaleResult.bottlenecks.filter(
+                (b: any) => Boolean(b?.patientId && allowedPatientIds.has(String(b.patientId)))
+              )
+            : [],
+          patientCoverages: Array.isArray(rawScaleResult.patientCoverages)
+            ? rawScaleResult.patientCoverages.filter(
+                (c: any) => Boolean(c?.patientId && allowedPatientIds.has(String(c.patientId)))
+              )
+            : []
+        }
+      : null
+  };
 }
 
 export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
@@ -113,23 +249,35 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
       const access = await resolveCallerAccess(request);
       let effectiveProfessionalId = professionalId;
-      if (!access.isAdmin) {
-        if (!access.professionalId) {
-          return reply.status(403).send({
-            statusCode: 403,
-            error: 'Forbidden',
-            message: 'Perfil profissional não localizado para avaliação de agenda.'
-          });
-        }
+      if (!hasUnrestrictedOperationalScope(access)) {
         const requestedProf = await SchedulingService.resolveProfessional(professionalId);
-        if (requestedProf && requestedProf.id !== access.professionalId) {
-          return reply.status(403).send({
-            statusCode: 403,
-            error: 'Forbidden',
-            message: 'Acesso negado: terapeutas só podem avaliar sua própria agenda.'
-          });
+        const targetProfId = requestedProf?.id || professionalId;
+        if (access.isSecretary) {
+          if (!canAccessProfessionalScope(access, targetProfId)) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: este profissional não está delegado à sua conta de secretaria.'
+            });
+          }
+          effectiveProfessionalId = targetProfId;
+        } else {
+          if (!access.professionalId) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Perfil profissional não localizado para avaliação de agenda.'
+            });
+          }
+          if (requestedProf && requestedProf.id !== access.professionalId) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: terapeutas só podem avaliar sua própria agenda.'
+            });
+          }
+          effectiveProfessionalId = access.professionalId;
         }
-        effectiveProfessionalId = access.professionalId;
       }
 
       const report = await SchedulingService.evaluateProposedSchedule({
@@ -158,21 +306,54 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       const access = await resolveCallerAccess(request);
 
       let effectiveProfessionalId = professionalId;
-      if (!access.isAdmin) {
-        if (!access.professionalId) {
-          return reply.status(200).send({
-            success: true,
-            count: 0,
-            appointments: []
-          });
+      let secretaryDelegatedFilter: string[] | null = null;
+
+      if (!hasUnrestrictedOperationalScope(access)) {
+        if (access.isSecretary) {
+          const delegated = access.delegatedProfessionalIds || [];
+          if (delegated.length === 0) {
+            return reply.status(200).send({
+              success: true,
+              count: 0,
+              appointments: []
+            });
+          }
+          if (professionalId && professionalId !== 'all') {
+            const requestedProf = await SchedulingService.resolveProfessional(professionalId);
+            const targetProfId = requestedProf?.id || professionalId;
+            if (!canAccessProfessionalScope(access, targetProfId)) {
+              return reply.status(403).send({
+                statusCode: 403,
+                error: 'Forbidden',
+                message: 'Acesso negado: este profissional não está delegado à sua conta de secretaria.'
+              });
+            }
+            effectiveProfessionalId = targetProfId;
+          } else {
+            effectiveProfessionalId = undefined;
+            secretaryDelegatedFilter = delegated;
+          }
+        } else {
+          if (!access.professionalId) {
+            return reply.status(200).send({
+              success: true,
+              count: 0,
+              appointments: []
+            });
+          }
+          effectiveProfessionalId = access.professionalId;
         }
-        effectiveProfessionalId = access.professionalId;
       }
 
-      const appointments = await SchedulingService.listAppointments({
+      let appointments = await SchedulingService.listAppointments({
         professionalId: effectiveProfessionalId,
         date
       });
+
+      if (secretaryDelegatedFilter) {
+        const delegatedSet = new Set(secretaryDelegatedFilter);
+        appointments = appointments.filter((apt) => delegatedSet.has(apt.professionalId));
+      }
 
       return reply.status(200).send({
         success: true,
@@ -184,7 +365,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
   /**
    * GET /api/scheduler/schedule
-   * Lista de agendamentos da escala ativa para sincronização Web/Mobile (requer autenticação; restrito ao terapeuta logado, exceto ADMIN)
+   * Lista de agendamentos da escala ativa para sincronização Web/Mobile (requer autenticação; restrito ao escopo do caller)
    */
   app.get<{ Querystring: { professionalId?: string; date?: string } }>(
     '/schedule',
@@ -194,21 +375,54 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       const access = await resolveCallerAccess(request);
 
       let effectiveProfessionalId = professionalId;
-      if (!access.isAdmin) {
-        if (!access.professionalId) {
-          return reply.status(200).send({
-            success: true,
-            count: 0,
-            appointments: []
-          });
+      let secretaryDelegatedFilter: string[] | null = null;
+
+      if (!hasUnrestrictedOperationalScope(access)) {
+        if (access.isSecretary) {
+          const delegated = access.delegatedProfessionalIds || [];
+          if (delegated.length === 0) {
+            return reply.status(200).send({
+              success: true,
+              count: 0,
+              appointments: []
+            });
+          }
+          if (professionalId && professionalId !== 'all') {
+            const requestedProf = await SchedulingService.resolveProfessional(professionalId);
+            const targetProfId = requestedProf?.id || professionalId;
+            if (!canAccessProfessionalScope(access, targetProfId)) {
+              return reply.status(403).send({
+                statusCode: 403,
+                error: 'Forbidden',
+                message: 'Acesso negado: este profissional não está delegado à sua conta de secretaria.'
+              });
+            }
+            effectiveProfessionalId = targetProfId;
+          } else {
+            effectiveProfessionalId = undefined;
+            secretaryDelegatedFilter = delegated;
+          }
+        } else {
+          if (!access.professionalId) {
+            return reply.status(200).send({
+              success: true,
+              count: 0,
+              appointments: []
+            });
+          }
+          effectiveProfessionalId = access.professionalId;
         }
-        effectiveProfessionalId = access.professionalId;
       }
 
-      const appointments = await SchedulingService.listAppointments({
+      let appointments = await SchedulingService.listAppointments({
         professionalId: effectiveProfessionalId,
         date
       });
+
+      if (secretaryDelegatedFilter) {
+        const delegatedSet = new Set(secretaryDelegatedFilter);
+        appointments = appointments.filter((apt) => delegatedSet.has(apt.professionalId));
+      }
 
       return reply.status(200).send({
         success: true,
@@ -246,23 +460,35 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
       const access = await resolveCallerAccess(request);
       let effectiveProfessionalId = professionalId;
-      if (access.isAuthenticated && !access.isAdmin) {
-        if (!access.professionalId) {
-          return reply.status(403).send({
-            statusCode: 403,
-            error: 'Forbidden',
-            message: 'Perfil profissional não localizado para criar agendamento.'
-          });
-        }
+      if (access.isAuthenticated && !hasUnrestrictedOperationalScope(access)) {
         const requestedProf = await SchedulingService.resolveProfessional(professionalId);
-        if (requestedProf && requestedProf.id !== access.professionalId) {
-          return reply.status(403).send({
-            statusCode: 403,
-            error: 'Forbidden',
-            message: 'Acesso negado: terapeutas só podem criar agendamentos na própria agenda.'
-          });
+        const targetProfId = requestedProf?.id || professionalId;
+        if (access.isSecretary) {
+          if (!canAccessProfessionalScope(access, targetProfId)) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: este profissional não está delegado à sua conta de secretaria.'
+            });
+          }
+          effectiveProfessionalId = targetProfId;
+        } else {
+          if (!access.professionalId) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Perfil profissional não localizado para criar agendamento.'
+            });
+          }
+          if (requestedProf && requestedProf.id !== access.professionalId) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: terapeutas só podem criar agendamentos na própria agenda.'
+            });
+          }
+          effectiveProfessionalId = access.professionalId;
         }
-        effectiveProfessionalId = access.professionalId;
       }
 
       const result = await SchedulingService.createAppointment({
@@ -328,46 +554,82 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
       const access = await resolveCallerAccess(request);
       let effectiveProfessionalId = professionalId;
-      if (access.isAuthenticated && !access.isAdmin) {
-        if (!access.professionalId) {
-          return reply.status(403).send({
-            statusCode: 403,
-            error: 'Forbidden',
-            message: 'Perfil profissional não localizado.'
-          });
-        }
+      if (access.isAuthenticated && !hasUnrestrictedOperationalScope(access)) {
         const existingApt = await prisma.appointment.findUnique({ where: { id } });
-        if (existingApt && existingApt.professionalId !== access.professionalId) {
-          return reply.status(403).send({
-            statusCode: 403,
-            error: 'Forbidden',
-            message: 'Acesso negado: você só pode atualizar seus próprios atendimentos.'
-          });
-        }
-        if (!existingApt) {
-          if (professionalId) {
-            const requestedProf = await SchedulingService.resolveProfessional(professionalId);
-            if (requestedProf && requestedProf.id !== access.professionalId) {
-              return reply.status(403).send({
-                statusCode: 403,
-                error: 'Forbidden',
-                message: 'Acesso negado: você só pode registrar atendimentos na sua própria agenda.'
-              });
+        if (access.isSecretary) {
+          if (existingApt && !canAccessProfessionalScope(access, existingApt.professionalId)) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: este atendimento pertence a um profissional fora da sua delegação.'
+            });
+          }
+          if (!existingApt) {
+            if (professionalId) {
+              const requestedProf = await SchedulingService.resolveProfessional(professionalId);
+              const targetProfId = requestedProf?.id || professionalId;
+              if (!canAccessProfessionalScope(access, targetProfId)) {
+                return reply.status(403).send({
+                  statusCode: 403,
+                  error: 'Forbidden',
+                  message: 'Acesso negado: este profissional não está delegado à sua conta de secretaria.'
+                });
+              }
+              effectiveProfessionalId = targetProfId;
+            }
+            if (patientId) {
+              const resolvedPat = await SchedulingService.resolvePatient(patientId);
+              const targetPatId = resolvedPat?.id || patientId;
+              const hasAccess = await canSecretaryAccessPatient(access, targetPatId);
+              if (!hasAccess) {
+                return reply.status(403).send({
+                  statusCode: 403,
+                  error: 'Forbidden',
+                  message: 'Acesso negado: paciente não pertence aos profissionais delegados.'
+                });
+              }
             }
           }
-          if (patientId) {
-            const resolvedPat = await SchedulingService.resolvePatient(patientId);
-            const targetPatId = resolvedPat?.id || patientId;
-            const hasAccess = await canProfessionalAccessPatient(access.professionalId, targetPatId);
-            if (!hasAccess) {
-              return reply.status(403).send({
-                statusCode: 403,
-                error: 'Forbidden',
-                message: 'Acesso negado: paciente não pertence à sua equipe de cuidado.'
-              });
-            }
+        } else {
+          if (!access.professionalId) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Perfil profissional não localizado.'
+            });
           }
-          effectiveProfessionalId = access.professionalId;
+          if (existingApt && existingApt.professionalId !== access.professionalId) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: você só pode atualizar seus próprios atendimentos.'
+            });
+          }
+          if (!existingApt) {
+            if (professionalId) {
+              const requestedProf = await SchedulingService.resolveProfessional(professionalId);
+              if (requestedProf && requestedProf.id !== access.professionalId) {
+                return reply.status(403).send({
+                  statusCode: 403,
+                  error: 'Forbidden',
+                  message: 'Acesso negado: você só pode registrar atendimentos na sua própria agenda.'
+                });
+              }
+            }
+            if (patientId) {
+              const resolvedPat = await SchedulingService.resolvePatient(patientId);
+              const targetPatId = resolvedPat?.id || patientId;
+              const hasAccess = await canProfessionalAccessPatient(access.professionalId, targetPatId);
+              if (!hasAccess) {
+                return reply.status(403).send({
+                  statusCode: 403,
+                  error: 'Forbidden',
+                  message: 'Acesso negado: paciente não pertence à sua equipe de cuidado.'
+                });
+              }
+            }
+            effectiveProfessionalId = access.professionalId;
+          }
         }
       }
 
@@ -411,13 +673,15 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       }
 
       const access = await resolveCallerAccess(request);
-      if (access.isAuthenticated && !access.isAdmin) {
+      if (access.isAuthenticated && !hasUnrestrictedOperationalScope(access)) {
         const existingApt = await prisma.appointment.findUnique({ where: { id } });
-        if (existingApt && existingApt.professionalId !== access.professionalId) {
+        if (existingApt && !canAccessProfessionalScope(access, existingApt.professionalId)) {
           return reply.status(403).send({
             statusCode: 403,
             error: 'Forbidden',
-            message: 'Acesso negado: você só pode remover seus próprios agendamentos.'
+            message: access.isSecretary
+              ? 'Acesso negado: este agendamento pertence a um profissional fora da sua delegação.'
+              : 'Acesso negado: você só pode remover seus próprios agendamentos.'
           });
         }
       }
@@ -440,7 +704,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
    * GET /api/scheduler/professionals
    * Lista profissionais cadastrados para uso no agendamento
    */
-  app.get('/professionals', async (_request, reply) => {
+  app.get('/professionals', { preHandler: [authenticate] }, async (_request, reply) => {
     const [list, extMap] = await Promise.all([
       prisma.professional.findMany({
         include: {
@@ -490,7 +754,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       latitude?: number;
       longitude?: number;
     };
-  }>('/professionals', async (request, reply) => {
+  }>('/professionals', { preHandler: [authenticate, requireRole('ADMIN')] }, async (request, reply) => {
     const {
       name,
       email,
@@ -664,7 +928,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       latitude?: number;
       longitude?: number;
     };
-  }>('/professionals/:id', async (request, reply) => {
+  }>('/professionals/:id', { preHandler: [authenticate, requireRole('ADMIN', 'PROFESSIONAL')] }, async (request, reply) => {
     try {
       const { id } = request.params;
       const {
@@ -688,10 +952,21 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         });
       }
 
+      const access = await resolveCallerAccess(request);
       const prof = await prisma.professional.findFirst({
         where: { OR: [{ id }, { userId: id }] },
         include: { user: true }
       });
+
+      if (!access.isAdmin) {
+        if (!access.professionalId || !prof || prof.id !== access.professionalId) {
+          return reply.status(403).send({
+            statusCode: 403,
+            error: 'Forbidden',
+            message: 'Acesso negado: profissionais só podem editar o próprio perfil.'
+          });
+        }
+      }
 
       const targetProfId = prof?.id || id;
 
@@ -745,7 +1020,10 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
    * DELETE /api/scheduler/professionals/:id
    * Remove profissional credenciado e seus vínculos na clínica
    */
-  app.delete<{ Params: { id: string } }>('/professionals/:id', async (request, reply) => {
+  app.delete<{ Params: { id: string } }>(
+    '/professionals/:id',
+    { preHandler: [authenticate, requireRole('ADMIN')] },
+    async (request, reply) => {
     const { id } = request.params;
     if (!id) {
       return reply.status(400).send({
@@ -802,24 +1080,46 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     async (request, reply) => {
       const access = await resolveCallerAccess(request);
 
-      let targetProfessionalId: string | null = null;
-      if (!access.isAdmin) {
-        if (!access.professionalId) {
-          return reply.status(200).send({ success: true, patients: [] });
-        }
-        targetProfessionalId = access.professionalId;
-      } else if (request.query?.professionalId && request.query.professionalId !== 'all') {
-        targetProfessionalId = request.query.professionalId;
-      }
-
-      const whereClause = targetProfessionalId
-        ? {
+      let whereClause: any = undefined;
+      if (hasUnrestrictedOperationalScope(access)) {
+        if (request.query?.professionalId && request.query.professionalId !== 'all') {
+          const targetProfessionalId = request.query.professionalId;
+          whereClause = {
             OR: [
               { careTeamMembers: { some: { professionalId: targetProfessionalId, active: true } } },
               { appointments: { some: { professionalId: targetProfessionalId, status: { not: 'CANCELLED' } } } }
             ]
-          }
-        : undefined;
+          };
+        }
+      } else if (access.isSecretary) {
+        const delegated = access.delegatedProfessionalIds || [];
+        let targetIds = delegated;
+        if (request.query?.professionalId && request.query.professionalId !== 'all') {
+          targetIds = delegated.includes(request.query.professionalId)
+            ? [request.query.professionalId]
+            : [];
+        }
+        if (targetIds.length === 0) {
+          return reply.status(200).send({ success: true, patients: [] });
+        }
+        whereClause = {
+          OR: [
+            { careTeamMembers: { some: { professionalId: { in: targetIds }, active: true } } },
+            { appointments: { some: { professionalId: { in: targetIds }, status: { not: 'CANCELLED' } } } }
+          ]
+        };
+      } else {
+        if (!access.professionalId) {
+          return reply.status(200).send({ success: true, patients: [] });
+        }
+        const targetProfessionalId = access.professionalId;
+        whereClause = {
+          OR: [
+            { careTeamMembers: { some: { professionalId: targetProfessionalId, active: true } } },
+            { appointments: { some: { professionalId: targetProfessionalId, status: { not: 'CANCELLED' } } } }
+          ]
+        };
+      }
 
       const [list, extMap] = await Promise.all([
         prisma.patient.findMany({
@@ -891,7 +1191,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   }>('/patients', { preHandler: [authenticate] }, async (request, reply) => {
     try {
       const access = await resolveCallerAccess(request);
-      if (!access.isAdmin && !access.professionalId) {
+      if (!access.isAdmin && !access.isSecretary && !access.professionalId) {
         return reply.status(403).send({
           statusCode: 403,
           error: 'Forbidden',
@@ -948,29 +1248,54 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
       const existing = existingById || existingByCpf;
 
-      if (existing && !access.isAdmin) {
-        const hasAccess = await canProfessionalAccessPatient(access.professionalId!, existing.id);
+      if (existing && !hasUnrestrictedOperationalScope(access)) {
+        const hasAccess = access.isSecretary
+          ? await canSecretaryAccessPatient(access, existing.id)
+          : await canProfessionalAccessPatient(access.professionalId!, existing.id);
         if (!hasAccess) {
           return reply.status(403).send({
             statusCode: 403,
             error: 'Forbidden',
-            message: 'Acesso negado: você só pode editar fichas dos seus próprios pacientes.'
+            message: access.isSecretary
+              ? 'Acesso negado: você só pode editar fichas de pacientes dos profissionais delegados.'
+              : 'Acesso negado: você só pode editar fichas dos seus próprios pacientes.'
           });
         }
       }
 
       let validProfId: string | null = null;
-      if (!access.isAdmin) {
-        validProfId = access.professionalId;
-      } else if (professionalId) {
-        const prof = await prisma.professional.findFirst({
-          where: {
-            OR: [{ id: professionalId }, { userId: professionalId }]
+      if (hasUnrestrictedOperationalScope(access)) {
+        if (professionalId) {
+          const prof = await prisma.professional.findFirst({
+            where: {
+              OR: [{ id: professionalId }, { userId: professionalId }]
+            }
+          });
+          if (prof) {
+            validProfId = prof.id;
           }
-        });
-        if (prof) {
-          validProfId = prof.id;
         }
+      } else if (access.isSecretary) {
+        const delegated = access.delegatedProfessionalIds || [];
+        if (professionalId) {
+          const prof = await prisma.professional.findFirst({
+            where: {
+              OR: [{ id: professionalId }, { userId: professionalId }]
+            }
+          });
+          if (!prof || !delegated.includes(prof.id)) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: profissional informado não está delegado à sua conta de secretaria.'
+            });
+          }
+          validProfId = prof.id;
+        } else if (!existing && delegated.length > 0 && !Array.isArray(careTeamProfessionalIds)) {
+          validProfId = delegated[0];
+        }
+      } else {
+        validProfId = access.professionalId;
       }
 
       const allProfs = await prisma.professional.findMany({ select: { id: true } });
@@ -979,6 +1304,18 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         ? careTeamProfessionalIds.filter((pid) => validProfIdSet.has(pid))
         : null;
 
+      if (access.isSecretary && access.delegatedProfessionalIds !== null && requestedCareTeamIds !== null) {
+        const delegatedSet = new Set(access.delegatedProfessionalIds);
+        const hasOutOfScope = requestedCareTeamIds.some((pid) => !delegatedSet.has(pid));
+        if (hasOutOfScope) {
+          return reply.status(403).send({
+            statusCode: 403,
+            error: 'Forbidden',
+            message: 'Acesso negado: você só pode vincular profissionais delegados à sua conta.'
+          });
+        }
+      }
+
       let targetProfIds: string[] = [];
       if (requestedCareTeamIds !== null) {
         targetProfIds = [...requestedCareTeamIds];
@@ -986,14 +1323,23 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         targetProfIds = [validProfId];
       }
 
-      if (!access.isAdmin && access.professionalId && validProfIdSet.has(access.professionalId)) {
+      if (!access.isAdmin && !access.isSecretary && access.professionalId && validProfIdSet.has(access.professionalId)) {
         targetProfIds.push(access.professionalId);
       }
       targetProfIds = Array.from(new Set(targetProfIds));
 
       if (existing) {
         if (requestedCareTeamIds !== null) {
-          await prisma.careTeamMember.deleteMany({ where: { patientId: existing.id } }).catch(() => null);
+          if (access.isSecretary && access.delegatedProfessionalIds !== null) {
+            await prisma.careTeamMember.deleteMany({
+              where: {
+                patientId: existing.id,
+                professionalId: { in: access.delegatedProfessionalIds }
+              }
+            }).catch(() => null);
+          } else {
+            await prisma.careTeamMember.deleteMany({ where: { patientId: existing.id } }).catch(() => null);
+          }
           for (const profId of targetProfIds) {
             await prisma.careTeamMember.upsert({
               where: {
@@ -1138,12 +1484,17 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       }
 
       const access = await resolveCallerAccess(request);
-      if (!access.isAdmin) {
-        if (!access.professionalId || !(await canProfessionalAccessPatient(access.professionalId, id))) {
+      if (!hasUnrestrictedOperationalScope(access)) {
+        const hasAccess = access.isSecretary
+          ? await canSecretaryAccessPatient(access, id)
+          : Boolean(access.professionalId && (await canProfessionalAccessPatient(access.professionalId, id)));
+        if (!hasAccess) {
           return reply.status(403).send({
             statusCode: 403,
             error: 'Forbidden',
-            message: 'Acesso negado: você só pode excluir seus próprios pacientes.'
+            message: access.isSecretary
+              ? 'Acesso negado: você só pode excluir pacientes dos profissionais delegados.'
+              : 'Acesso negado: você só pode excluir seus próprios pacientes.'
           });
         }
       }
@@ -1290,7 +1641,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get('/fixed-appointments', { preHandler: [authenticate] }, async (request, reply) => {
     try {
       const access = await resolveCallerAccess(request);
-      if (!access.isAdmin && !access.professionalId) {
+      if (!hasUnrestrictedOperationalScope(access) && !access.isSecretary && !access.professionalId) {
         return reply.status(200).send({
           success: true,
           fixedAppointments: []
@@ -1298,7 +1649,11 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       }
 
       const filterForCaller = (items: any[]) => {
-        if (access.isAdmin) return items;
+        if (hasUnrestrictedOperationalScope(access)) return items;
+        if (access.isSecretary) {
+          const delegatedSet = new Set(access.delegatedProfessionalIds || []);
+          return items.filter((f) => f && delegatedSet.has(String(f.professionalId || '')));
+        }
         return items.filter((f) => f && String(f.professionalId || '') === access.professionalId);
       };
 
@@ -1408,7 +1763,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   }>('/fixed-appointments', { preHandler: [authenticate] }, async (request, reply) => {
     try {
       const access = await resolveCallerAccess(request);
-      if (!access.isAdmin && !access.professionalId) {
+      if (!access.isAdmin && !access.isSecretary && !access.professionalId) {
         return reply.status(403).send({
           statusCode: 403,
           error: 'Forbidden',
@@ -1425,7 +1780,27 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       let list: any[] = [];
 
       if (Array.isArray(fixedAppointments)) {
-        if (!access.isAdmin) {
+        if (hasUnrestrictedOperationalScope(access)) {
+          list = fixedAppointments;
+        } else if (access.isSecretary) {
+          const delegated = access.delegatedProfessionalIds || [];
+          const delegatedSet = new Set(delegated);
+          const allowedPatientIds = await getAllowedPatientIdsForProfessionals(delegated);
+          const invalidItem = fixedAppointments.some(
+            (item) =>
+              !delegatedSet.has(String(item?.professionalId || '')) ||
+              (item?.patientId && !allowedPatientIds.has(String(item.patientId)))
+          );
+          if (invalidItem) {
+            return reply.status(403).send({
+              statusCode: 403,
+              error: 'Forbidden',
+              message: 'Acesso negado: você só pode fixar horários para profissionais e pacientes delegados.'
+            });
+          }
+          const othersFixed = safeCurrent.filter((f) => !delegatedSet.has(String(f?.professionalId || '')));
+          list = [...othersFixed, ...fixedAppointments];
+        } else {
           const allowedPatientIds = await getAllowedPatientIdsFromDb(access.professionalId!);
           const invalidItem = fixedAppointments.some(
             (item) =>
@@ -1442,21 +1817,33 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
           // Preserva os atendimentos fixos dos demais profissionais da clínica
           const othersFixed = safeCurrent.filter((f) => String(f?.professionalId || '') !== access.professionalId);
           list = [...othersFixed, ...fixedAppointments];
-        } else {
-          list = fixedAppointments;
         }
       } else if (fixedAppointment) {
-        if (!access.isAdmin) {
-          const isOwnProf = String(fixedAppointment?.professionalId || '') === access.professionalId;
-          const hasPatAccess = fixedAppointment?.patientId
-            ? await canProfessionalAccessPatient(access.professionalId!, String(fixedAppointment.patientId))
-            : false;
-          if (!isOwnProf || !hasPatAccess) {
-            return reply.status(403).send({
-              statusCode: 403,
-              error: 'Forbidden',
-              message: 'Acesso negado: você só pode fixar horários para seus próprios pacientes.'
-            });
+        if (!hasUnrestrictedOperationalScope(access)) {
+          if (access.isSecretary) {
+            const isAllowedProf = canAccessProfessionalScope(access, String(fixedAppointment?.professionalId || ''));
+            const hasPatAccess = fixedAppointment?.patientId
+              ? await canSecretaryAccessPatient(access, String(fixedAppointment.patientId))
+              : true;
+            if (!isAllowedProf || !hasPatAccess) {
+              return reply.status(403).send({
+                statusCode: 403,
+                error: 'Forbidden',
+                message: 'Acesso negado: você só pode fixar horários para profissionais e pacientes delegados.'
+              });
+            }
+          } else {
+            const isOwnProf = String(fixedAppointment?.professionalId || '') === access.professionalId;
+            const hasPatAccess = fixedAppointment?.patientId
+              ? await canProfessionalAccessPatient(access.professionalId!, String(fixedAppointment.patientId))
+              : false;
+            if (!isOwnProf || !hasPatAccess) {
+              return reply.status(403).send({
+                statusCode: 403,
+                error: 'Forbidden',
+                message: 'Acesso negado: você só pode fixar horários para seus próprios pacientes.'
+              });
+            }
           }
         }
         const filtered = safeCurrent.filter((f) => f.id !== fixedAppointment.id);
@@ -1471,8 +1858,10 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         update: { value: JSON.stringify(list) }
       });
 
-      const responseList = access.isAdmin
+      const responseList = hasUnrestrictedOperationalScope(access)
         ? list
+        : access.isSecretary
+        ? list.filter((f) => f && (access.delegatedProfessionalIds || []).includes(String(f.professionalId || '')))
         : list.filter((f) => f && String(f.professionalId || '') === access.professionalId);
 
       return reply.status(200).send({
@@ -1504,13 +1893,15 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       const current = existing && existing.value ? JSON.parse(existing.value) : [];
       const safeCurrent: any[] = Array.isArray(current) ? current : [];
 
-      if (!access.isAdmin) {
+      if (!hasUnrestrictedOperationalScope(access)) {
         const target = safeCurrent.find((f) => f.id === id);
-        if (target && String(target.professionalId || '') !== access.professionalId) {
+        if (target && !canAccessProfessionalScope(access, String(target.professionalId || ''))) {
           return reply.status(403).send({
             statusCode: 403,
             error: 'Forbidden',
-            message: 'Acesso negado: você só pode remover seus próprios atendimentos fixados.'
+            message: access.isSecretary
+              ? 'Acesso negado: você só pode remover atendimentos fixados dos profissionais delegados.'
+              : 'Acesso negado: você só pode remover seus próprios atendimentos fixados.'
           });
         }
       }
@@ -1523,8 +1914,10 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         update: { value: JSON.stringify(updated) }
       });
 
-      const responseList = access.isAdmin
+      const responseList = hasUnrestrictedOperationalScope(access)
         ? updated
+        : access.isSecretary
+        ? updated.filter((f) => f && (access.delegatedProfessionalIds || []).includes(String(f.professionalId || '')))
         : updated.filter((f) => f && String(f.professionalId || '') === access.professionalId);
 
       return reply.status(200).send({
@@ -1552,7 +1945,7 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         const { key } = request.params;
         const access = await resolveCallerAccess(request);
 
-        if (key === 'patients_extended_metadata') {
+        if (ADMIN_ONLY_CLOUD_STATE_KEYS.has(key)) {
           if (!access.isAuthenticated) {
             return reply.status(401).send({
               statusCode: 401,
@@ -1581,12 +1974,14 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
         const keyOwnerProfId = extractProfessionalKeyOwner(key);
         if (keyOwnerProfId) {
-          if (access.isAuthenticated && !access.isAdmin) {
-            if (!access.professionalId || keyOwnerProfId !== access.professionalId) {
+          if (access.isAuthenticated && !hasUnrestrictedOperationalScope(access)) {
+            if (!canAccessProfessionalScope(access, keyOwnerProfId)) {
               return reply.status(403).send({
                 statusCode: 403,
                 error: 'Forbidden',
-                message: 'Acesso negado: você só pode consultar seus próprios registros financeiros.'
+                message: access.isSecretary
+                  ? 'Acesso negado: registros financeiros fora do escopo de profissionais delegados.'
+                  : 'Acesso negado: você só pode consultar seus próprios registros financeiros.'
               });
             }
           } else if (!access.isAuthenticated) {
@@ -1622,17 +2017,28 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
           parsed = JSON.parse(config.value);
         } catch {}
 
-        if (key === 'monthly_scale_state' && !access.isAdmin) {
-          if (!access.professionalId) {
+        if (key === 'monthly_scale_state' && !hasUnrestrictedOperationalScope(access)) {
+          if (access.isSecretary) {
+            const delegated = access.delegatedProfessionalIds || [];
+            const allowedIds = await getAllowedPatientIdsForProfessionals(delegated);
+            parsed = filterMonthlyScaleStateForDelegatedProfessionals(parsed, delegated, allowedIds);
+          } else if (!access.professionalId) {
             parsed = filterMonthlyScaleStateForProfessional(parsed, null, new Set());
           } else {
             const allowedIds = await getAllowedPatientIdsFromDb(access.professionalId);
             parsed = filterMonthlyScaleStateForProfessional(parsed, access.professionalId, allowedIds);
           }
-        } else if (key === 'fixed_appointments' && !access.isAdmin) {
-          parsed = Array.isArray(parsed) && access.professionalId
-            ? parsed.filter((f: any) => f && String(f.professionalId || '') === access.professionalId)
-            : [];
+        } else if (key === 'fixed_appointments' && !hasUnrestrictedOperationalScope(access)) {
+          if (access.isSecretary) {
+            const delegatedSet = new Set(access.delegatedProfessionalIds || []);
+            parsed = Array.isArray(parsed)
+              ? parsed.filter((f: any) => f && delegatedSet.has(String(f.professionalId || '')))
+              : [];
+          } else {
+            parsed = Array.isArray(parsed) && access.professionalId
+              ? parsed.filter((f: any) => f && String(f.professionalId || '') === access.professionalId)
+              : [];
+          }
         }
 
         return reply.status(200).send({
@@ -1664,7 +2070,11 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       const { value } = request.body || {};
       const access = await resolveCallerAccess(request);
 
-      if (key === 'patients_extended_metadata' || key === 'monthly_scale_state' || key === 'fixed_appointments') {
+      if (
+        ADMIN_ONLY_CLOUD_STATE_KEYS.has(key) ||
+        key === 'monthly_scale_state' ||
+        key === 'fixed_appointments'
+      ) {
         if (!access.isAuthenticated) {
           return reply.status(401).send({
             statusCode: 401,
@@ -1683,12 +2093,14 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
       const keyOwnerProfId = extractProfessionalKeyOwner(key);
       if (keyOwnerProfId) {
-        if (access.isAuthenticated && !access.isAdmin) {
-          if (!access.professionalId || keyOwnerProfId !== access.professionalId) {
+        if (access.isAuthenticated && !hasUnrestrictedOperationalScope(access)) {
+          if (!canAccessProfessionalScope(access, keyOwnerProfId)) {
             return reply.status(403).send({
               statusCode: 403,
               error: 'Forbidden',
-              message: 'Acesso negado: você só pode salvar seus próprios registros financeiros.'
+              message: access.isSecretary
+                ? 'Acesso negado: registros financeiros fora do escopo de profissionais delegados.'
+                : 'Acesso negado: você só pode salvar seus próprios registros financeiros.'
             });
           }
         } else if (!access.isAuthenticated) {
@@ -1727,6 +2139,187 @@ export const schedulerRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         message: err.message || 'Falha ao salvar estado na nuvem.'
       });
     }
+  });
+
+  /**
+   * GET /api/scheduler/secretary/delegations
+   * Retorna delegações de profissionais para perfis SECRETARY
+   */
+  app.get('/secretary/delegations', { preHandler: [authenticate] }, async (request, reply) => {
+    const access = await resolveCallerAccess(request);
+    if (access.isAdmin) {
+      const [delegations, secretaries] = await Promise.all([
+        getSecretaryDelegationsMap(),
+        prisma.user.findMany({
+          where: { role: 'SECRETARY' },
+          select: { id: true, name: true, email: true, role: true }
+        })
+      ]);
+      return reply.status(200).send({
+        success: true,
+        delegations,
+        secretaries
+      });
+    }
+    if (access.isSecretary) {
+      return reply.status(200).send({
+        success: true,
+        userId: access.userId,
+        delegatedProfessionalIds: access.delegatedProfessionalIds
+      });
+    }
+    return reply.status(403).send({
+      statusCode: 403,
+      error: 'Forbidden',
+      message: 'Acesso negado: apenas administradores ou secretarias podem consultar delegações.'
+    });
+  });
+
+  /**
+   * PUT /api/scheduler/secretary/delegations/:userId
+   * Atualiza a lista de profissionais delegados para uma conta SECRETARY (somente ADMIN)
+   */
+  app.put<{
+    Params: { userId: string };
+    Body: { professionalIds: string[] };
+  }>(
+    '/secretary/delegations/:userId',
+    { preHandler: [authenticate, requireRole('ADMIN')] },
+    async (request, reply) => {
+      const { userId } = request.params;
+      const { professionalIds } = request.body || {};
+
+      if (!userId || !userId.trim()) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: 'ID do usuário (userId) é obrigatório.'
+        });
+      }
+
+      if (!Array.isArray(professionalIds)) {
+        return reply.status(400).send({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: 'O campo professionalIds deve ser um array de IDs.'
+        });
+      }
+
+      const saved = await upsertSecretaryDelegation(userId, professionalIds);
+      return reply.status(200).send({
+        success: true,
+        userId,
+        delegatedProfessionalIds: saved
+      });
+    }
+  );
+
+  /**
+   * GET /api/scheduler/evolutions
+   * Lista evoluções clínicas persistidas no PostgreSQL (bloqueado para SECRETARY por LGPD)
+   */
+  app.get<{ Querystring: { patientId?: string } }>(
+    '/evolutions',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const access = await resolveCallerAccess(request);
+      if (access.isSecretary) {
+        return reply.status(403).send({
+          statusCode: 403,
+          error: 'Forbidden',
+          message: 'Acesso negado (LGPD): o perfil de secretaria não tem permissão para acessar prontuários ou evoluções clínicas.'
+        });
+      }
+
+      const patientIdFilter = request.query?.patientId?.trim();
+      const allEvolutions = await listClinicalEvolutions();
+
+      let filtered = allEvolutions;
+      if (access.isAdmin) {
+        if (patientIdFilter) {
+          filtered = filtered.filter((evo) => String(evo.patientId) === patientIdFilter);
+        }
+      } else {
+        if (!access.professionalId) {
+          return reply.status(200).send({
+            success: true,
+            count: 0,
+            evolutions: []
+          });
+        }
+        const allowedPatientIds = await getAllowedPatientIdsFromDb(access.professionalId);
+        filtered = filtered.filter(
+          (evo) => Boolean(evo?.patientId && allowedPatientIds.has(String(evo.patientId)))
+        );
+        if (patientIdFilter) {
+          filtered = filtered.filter((evo) => String(evo.patientId) === patientIdFilter);
+        }
+      }
+
+      return reply.status(200).send({
+        success: true,
+        count: filtered.length,
+        evolutions: filtered
+      });
+    }
+  );
+
+  /**
+   * POST /api/scheduler/evolutions
+   * Persiste evolução clínica no PostgreSQL (bloqueado para SECRETARY por LGPD)
+   */
+  app.post<{
+    Body: Partial<ClinicalEvolutionRecord> & { patientId: string };
+  }>('/evolutions', { preHandler: [authenticate] }, async (request, reply) => {
+    const access = await resolveCallerAccess(request);
+    if (access.isSecretary) {
+      return reply.status(403).send({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'Acesso negado (LGPD): o perfil de secretaria não tem permissão para registrar prontuários ou evoluções clínicas.'
+      });
+    }
+
+    const body = request.body || ({} as Partial<ClinicalEvolutionRecord> & { patientId: string });
+    const rawPatientId = typeof body.patientId === 'string' ? body.patientId.trim() : '';
+    if (!rawPatientId) {
+      return reply.status(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Campo patientId é obrigatório para salvar a evolução clínica.'
+      });
+    }
+
+    if (!access.isAdmin) {
+      if (!access.professionalId) {
+        return reply.status(403).send({
+          statusCode: 403,
+          error: 'Forbidden',
+          message: 'Perfil profissional não localizado para registrar evolução clínica.'
+        });
+      }
+      const resolvedPat = await SchedulingService.resolvePatient(rawPatientId);
+      const targetPatId = resolvedPat?.id || rawPatientId;
+      const hasAccess = await canProfessionalAccessPatient(access.professionalId, targetPatId);
+      if (!hasAccess) {
+        return reply.status(403).send({
+          statusCode: 403,
+          error: 'Forbidden',
+          message: 'Acesso negado: paciente não pertence à sua equipe de cuidado.'
+        });
+      }
+    }
+
+    const evolution = await saveClinicalEvolution({
+      ...body,
+      patientId: rawPatientId,
+      professionalId: body.professionalId || access.professionalId || null
+    });
+
+    return reply.status(201).send({
+      success: true,
+      evolution
+    });
   });
 
   /**

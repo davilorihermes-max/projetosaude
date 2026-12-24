@@ -6,7 +6,8 @@ import { authenticate, authenticateOptional, requireRole } from '../middlewares/
 import { RegisterSchema } from '../lib/validators.js';
 import {
   getProfessionalsExtendedMap,
-  upsertProfessionalExtendedMeta
+  upsertProfessionalExtendedMeta,
+  getSecretaryDelegationsMap
 } from '../lib/extendedMetadata.js';
 
 interface LoginBody {
@@ -105,6 +106,15 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     );
 
     const emailLower = (user.email || '').toLowerCase().trim();
+    const isSecretary = (user.role || '').toUpperCase() === 'SECRETARY';
+    let delegatedProfessionalIds: string[] | null | undefined;
+    if (isSecretary) {
+      const delegationsMap = await getSecretaryDelegationsMap();
+      delegatedProfessionalIds = Object.prototype.hasOwnProperty.call(delegationsMap, user.id)
+        ? delegationsMap[user.id]
+        : null;
+    }
+
     return reply.status(200).send({
       message: 'Login realizado com sucesso',
       token,
@@ -115,7 +125,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         role: user.role,
         avatar: emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null,
         professionalId: user.professional?.id || null,
-        professional: user.professional || null
+        professional: user.professional || null,
+        ...(isSecretary ? { delegatedProfessionalIds } : {})
       }
     });
   });
@@ -124,7 +135,10 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
    * POST /api/auth/register
    * Cria novo usuário e perfil profissional integrado com senha criptografada via bcrypt e validação Zod
    */
-  app.post<{ Body: RegisterBody }>('/register', async (request, reply) => {
+  app.post<{ Body: RegisterBody }>(
+    '/register',
+    { preHandler: [authenticateOptional] },
+    async (request, reply) => {
     const parseResult = RegisterSchema.safeParse(request.body);
     if (!parseResult.success) {
       const firstIssue = parseResult.error.issues[0];
@@ -140,7 +154,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       name,
       email,
       password,
-      role = 'PROFESSIONAL',
+      role,
       profession,
       specialty,
       councilNumber,
@@ -148,6 +162,16 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       latitude,
       longitude
     } = parseResult.data;
+
+    const normalizedRole = (role || 'PROFESSIONAL').trim().toUpperCase() || 'PROFESSIONAL';
+    const isAdminCaller = (request.user?.role || '').toUpperCase() === 'ADMIN';
+    if (normalizedRole !== 'PROFESSIONAL' && !isAdminCaller) {
+      return reply.status(403).send({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'Apenas administradores podem criar contas com perfil privilegiado (ADMIN ou SECRETARY).'
+      });
+    }
 
     const existingUser = await prisma.user.findUnique({
       where: { email: email.toLowerCase().trim() }
@@ -162,7 +186,6 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const normalizedRole = role || 'PROFESSIONAL';
     const crmVal = councilNumber || crm || (profession ? `${profession} - Reg. Ativo` : 'CREFITO/SP 00.000');
     const specialtyVal = specialty || profession || 'Fisioterapia Domiciliar';
 
@@ -247,11 +270,20 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     const profMeta = user.professional?.id
       ? (await getProfessionalsExtendedMap())[user.professional.id] || {}
       : {};
+    const isSecretary = (user.role || '').toUpperCase() === 'SECRETARY';
+    let delegatedProfessionalIds: string[] | null | undefined;
+    if (isSecretary) {
+      const delegationsMap = await getSecretaryDelegationsMap();
+      delegatedProfessionalIds = Object.prototype.hasOwnProperty.call(delegationsMap, user.id)
+        ? delegationsMap[user.id]
+        : null;
+    }
     const enrichedUser = {
       ...user,
       phone: profMeta.phone || '',
       baseAddress: profMeta.baseAddress || '',
-      avatar: profMeta.avatar || (emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null)
+      avatar: profMeta.avatar || (emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null),
+      ...(isSecretary ? { delegatedProfessionalIds } : {})
     };
     return reply.send({ user: enrichedUser });
   });
@@ -262,23 +294,17 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
    */
   app.put<{ Body: UpdateProfileBody }>(
     '/profile',
-    { preHandler: [authenticateOptional] },
+    { preHandler: [authenticate] },
     async (request, reply) => {
       const { name, specialty, councilNumber, crm, phone, baseAddress, latitude, longitude, userId, professionalId } = request.body || {};
 
-      const isAdminCaller = (request.user?.role || '').toUpperCase() === 'ADMIN';
-      let effectiveUserId = request.user
-        ? (isAdminCaller ? (userId || request.user.userId) : request.user.userId)
-        : userId;
-      if (!effectiveUserId && professionalId && (!request.user || isAdminCaller)) {
+      const isAdminCaller = (request.user.role || '').toUpperCase() === 'ADMIN';
+      let effectiveUserId = isAdminCaller ? (userId || request.user.userId) : request.user.userId;
+      if (!effectiveUserId && professionalId && isAdminCaller) {
         const prof = await prisma.professional.findFirst({
           where: { OR: [{ id: professionalId }, { userId: professionalId }] }
         });
         if (prof) effectiveUserId = prof.userId;
-      }
-      if (!effectiveUserId && !request.user) {
-        const firstProf = await prisma.professional.findFirst();
-        if (firstProf) effectiveUserId = firstProf.userId;
       }
 
       if (!effectiveUserId) {
