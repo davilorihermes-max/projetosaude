@@ -1,12 +1,40 @@
 // src/lib/patientAccess.ts
 
+export const SUPER_ADMIN_EMAILS = ['sergio.hermesmeyer@yahoo.com'] as const;
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  const normalized = (email || '').trim().toLowerCase();
+  if (!normalized) return false;
+
+  if ((SUPER_ADMIN_EMAILS as readonly string[]).includes(normalized)) {
+    return true;
+  }
+
+  if (typeof process !== 'undefined' && process?.env?.SUPER_ADMIN_EMAILS) {
+    const extraEmails = process.env.SUPER_ADMIN_EMAILS.split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean);
+    if (extraEmails.includes(normalized)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export interface AccessUserLike {
   id?: string | null;
   role?: string | null;
   email?: string | null;
   name?: string | null;
+  isSuperAdmin?: boolean | null;
   professionalId?: string | null;
   professional?: { id?: string | null } | null;
+}
+
+export function isSuperAdminUser(user?: AccessUserLike | null): boolean {
+  if (!user) return false;
+  return isSuperAdminEmail(user.email) || Boolean((user as { isSuperAdmin?: unknown }).isSuperAdmin);
 }
 
 export interface AccessDoctorLike {
@@ -40,7 +68,7 @@ export interface AccessEvolutionLike {
 }
 
 export function isAdminUser(user?: AccessUserLike | null): boolean {
-  return (user?.role || '').toUpperCase() === 'ADMIN';
+  return (user?.role || '').toUpperCase() === 'ADMIN' || isSuperAdminUser(user);
 }
 
 export function isSecretaryUser(user?: AccessUserLike | null): boolean {

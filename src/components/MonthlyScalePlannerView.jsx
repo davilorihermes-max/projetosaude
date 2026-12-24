@@ -88,6 +88,61 @@ const buildDynamicMonthOptions = (selectedMonth) => {
     .map((value) => ({ value, label: formatYearMonthPtBr(value) }));
 };
 
+const extractCareTeamIdsFromPatient = (pat) => {
+  if (!pat) return [];
+  const fromIds = Array.isArray(pat.careTeamProfessionalIds) ? pat.careTeamProfessionalIds : [];
+  const fromMembers = Array.isArray(pat.careTeamMembers)
+    ? pat.careTeamMembers.map((m) => (typeof m === 'object' && m !== null ? (m.professionalId || m.id) : m))
+    : [];
+  const combined = fromIds.length > 0 ? fromIds : fromMembers;
+  return Array.from(new Set(combined.filter(Boolean)));
+};
+
+const mergeCareTeamsWithPatients = (baseCareTeams = [], patientsList = [], basePatientsProp = []) => {
+  const map = new Map();
+  (baseCareTeams || []).forEach((ct) => {
+    if (!ct || !ct.patientId) return;
+    const key = String(ct.patientId);
+    map.set(key, {
+      patientId: ct.patientId,
+      professionalIds: Array.isArray(ct.professionalIds) ? [...ct.professionalIds] : []
+    });
+  });
+
+  [...(patientsList || []), ...(basePatientsProp || [])].forEach((pat) => {
+    if (!pat) return;
+    const pId = pat.patientId || pat.id;
+    if (!pId) return;
+    const key = String(pId);
+    const extracted = extractCareTeamIdsFromPatient(pat);
+    if (extracted.length === 0) return;
+    const existing = map.get(key);
+    if (!existing || existing.professionalIds.length === 0) {
+      map.set(key, { patientId: existing?.patientId || pId, professionalIds: extracted });
+    }
+  });
+
+  return Array.from(map.values());
+};
+
+const resolveCareTeamForPatient = (patientEntry, currentCareTeams = [], basePatients = []) => {
+  const pId = patientEntry?.patientId || patientEntry?.id;
+  if (!pId) return [];
+  const fromTeam = (currentCareTeams || []).find((c) => String(c.patientId) === String(pId))?.professionalIds || [];
+  if (fromTeam.length > 0) return fromTeam;
+  const fromEntry = extractCareTeamIdsFromPatient(patientEntry);
+  if (fromEntry.length > 0) return fromEntry;
+  const matchingBase = (basePatients || []).find((p) => String(p.id) === String(pId));
+  return extractCareTeamIdsFromPatient(matchingBase);
+};
+
+const hasSessionsForMonth = (result, targetMonth) => {
+  const sessions = result?.plannedSessions;
+  if (!Array.isArray(sessions) || sessions.length === 0 || !targetMonth) return false;
+  const prefix = `${targetMonth}-`;
+  return sessions.some((s) => typeof s?.date === 'string' && s.date.startsWith(prefix));
+};
+
 const buildPlannedAppointmentObjects = (sessions = []) =>
   sessions.map((s) => {
     const transitSuffix = s.transitKmFromPrevious
@@ -179,7 +234,10 @@ export const getPlannedAppointments = (patientsList = [], doctorsList = []) => {
           preferredShift: d.preferredShift || 'morning',
           location: coords,
           address: p.address || 'Vitória - ES',
-          careTeamProfessionalIds: p.careTeamProfessionalIds || (p.careTeamMembers?.map((m) => m.professionalId || m)) || doctorsList.map((doc) => doc.id)
+          careTeamProfessionalIds: (() => {
+            const ids = extractCareTeamIdsFromPatient(p);
+            return ids.length > 0 ? ids : doctorsList.map((doc) => doc.id);
+          })()
         }));
       });
 
@@ -205,10 +263,13 @@ export const getPlannedAppointments = (patientsList = [], doctorsList = []) => {
         };
       });
 
-      const careTeams = patientsList.map((p) => ({
-        patientId: p.id,
-        professionalIds: p.careTeamProfessionalIds || (p.careTeamMembers?.map((m) => m.professionalId || m)) || doctorsList.map((doc) => doc.id)
-      }));
+      const careTeams = patientsList.map((p) => {
+        const ids = extractCareTeamIdsFromPatient(p);
+        return {
+          patientId: p.id,
+          professionalIds: ids.length > 0 ? ids : doctorsList.map((doc) => doc.id)
+        };
+      });
 
       const currentYM = getCurrentYearMonth();
       const { year: defaultYear, month: defaultMonth } = parseYearMonth(currentYM);
@@ -299,6 +360,13 @@ export default function MonthlyScalePlannerView({
   onUpdatePatient
 }) {
   const [selectedMonth, setSelectedMonth] = useState(() => getInitialScaleSavedData()?.selectedMonth || getCurrentYearMonth());
+  const selectedMonthRef = useRef(selectedMonth);
+  const patientsRef = useRef(patients);
+  const patientsWithDemandsRef = useRef([]);
+  const professionalAvailabilitiesRef = useRef([]);
+  const careTeamsRef = useRef([]);
+  const fixedAppointmentsRef = useRef([]);
+  const runGenerationRef = useRef(null);
   const monthOptions = useMemo(() => buildDynamicMonthOptions(selectedMonth), [selectedMonth]);
   const [plannerMode, setPlannerMode] = useState('quick'); // 'quick' (3 passos) | 'advanced' (completo)
   const [quickStep, setQuickStep] = useState(1); // 1 | 2 | 3
@@ -416,33 +484,72 @@ export default function MonthlyScalePlannerView({
           const data = await res.json();
           if (data && data.value) {
             const val = data.value;
-            if (val.selectedMonth) setSelectedMonth(val.selectedMonth);
+            const targetMonth = selectedMonthRef.current || getCurrentYearMonth();
+            const cloudMonth = val.selectedMonth;
+            const cloudResultMatchesTarget =
+              Boolean(val.scaleResult) &&
+              hasSessionsForMonth(val.scaleResult, targetMonth) &&
+              (!cloudMonth || cloudMonth === targetMonth);
+
+            let nextPatients = patientsWithDemandsRef.current;
             if (Array.isArray(val.patientsWithDemands)) {
               if (isTherapistRestricted) {
-                const allowedIds = new Set((patients || []).map((p) => String(p.id)));
-                setPatientsWithDemands(
-                  val.patientsWithDemands.filter((p) => allowedIds.has(String(p.patientId || p.id)))
+                const allowedIds = new Set((patientsRef.current || []).map((p) => String(p.id)));
+                nextPatients = val.patientsWithDemands.filter((p) =>
+                  allowedIds.has(String(p.patientId || p.id))
                 );
+                setPatientsWithDemands(nextPatients);
               } else if (val.patientsWithDemands.length > 0) {
-                setPatientsWithDemands(val.patientsWithDemands);
+                nextPatients = val.patientsWithDemands;
+                setPatientsWithDemands(nextPatients);
               }
             }
+
+            let nextProfs = professionalAvailabilitiesRef.current;
             if (Array.isArray(val.professionalAvailabilities) && val.professionalAvailabilities.length > 0) {
               if (isTherapistRestricted && loggedInDoctorId) {
-                setProfessionalAvailabilities(
-                  val.professionalAvailabilities.filter(
-                    (a) => String(a.professionalId || '') === String(loggedInDoctorId)
-                  )
+                nextProfs = val.professionalAvailabilities.filter(
+                  (a) => String(a.professionalId || '') === String(loggedInDoctorId)
                 );
               } else {
-                setProfessionalAvailabilities(val.professionalAvailabilities);
+                nextProfs = val.professionalAvailabilities;
               }
+              setProfessionalAvailabilities(nextProfs);
             }
-            if (val.scaleResult) {
+
+            const baseCloudCareTeams = Array.isArray(val.careTeams) && val.careTeams.length > 0
+              ? val.careTeams
+              : careTeamsRef.current;
+            const mergedCareTeams = mergeCareTeamsWithPatients(
+              baseCloudCareTeams,
+              nextPatients,
+              patientsRef.current
+            );
+            const allowedCareIds = isTherapistRestricted
+              ? new Set((patientsRef.current || []).map((p) => String(p.id)))
+              : null;
+            const effectiveCareTeams = allowedCareIds
+              ? mergedCareTeams.filter((c) => allowedCareIds.has(String(c.patientId || '')))
+              : mergedCareTeams;
+            if (effectiveCareTeams.length > 0) {
+              setCareTeams(effectiveCareTeams);
+            }
+
+            const nextFixed = Array.isArray(val.fixedAppointments)
+              ? val.fixedAppointments
+              : fixedAppointmentsRef.current;
+
+            if (cloudResultMatchesTarget) {
               setScaleResult(val.scaleResult);
-            }
-            if (!isTherapistRestricted) {
-              localStorage.setItem(SCALE_STORAGE_KEY, JSON.stringify(val));
+              if (!isTherapistRestricted) {
+                localStorage.setItem(SCALE_STORAGE_KEY, JSON.stringify({
+                  ...val,
+                  selectedMonth: targetMonth,
+                  careTeams: effectiveCareTeams
+                }));
+              }
+            } else if (nextPatients.length > 0 && nextProfs.length > 0 && runGenerationRef.current) {
+              runGenerationRef.current(nextPatients, nextProfs, effectiveCareTeams, nextFixed, targetMonth);
             }
           }
         }
@@ -568,11 +675,10 @@ export default function MonthlyScalePlannerView({
       const nextCareTeams = [...prevCareTeams];
 
       patients.forEach((pat) => {
-        const docIds = pat.careTeamProfessionalIds ||
-          pat.careTeamMembers?.map((m) => m.professionalId || m);
+        const docIds = extractCareTeamIdsFromPatient(pat);
 
-        if (docIds && docIds.length > 0) {
-          const idx = nextCareTeams.findIndex((c) => c.patientId === pat.id);
+        if (docIds.length > 0) {
+          const idx = nextCareTeams.findIndex((c) => String(c.patientId) === String(pat.id));
           if (idx >= 0) {
             const currentIds = nextCareTeams[idx].professionalIds || [];
             const isDifferent = currentIds.length !== docIds.length || !docIds.every((id) => currentIds.includes(id));
@@ -586,7 +692,7 @@ export default function MonthlyScalePlannerView({
           }
         } else {
           // Se não há care team configurado ainda, garante que o paciente tenha registro
-          const exists = nextCareTeams.some((c) => c.patientId === pat.id);
+          const exists = nextCareTeams.some((c) => String(c.patientId) === String(pat.id));
           if (!exists) {
             nextCareTeams.push({ patientId: pat.id, professionalIds: [] });
             careChanged = true;
@@ -629,12 +735,15 @@ export default function MonthlyScalePlannerView({
           };
         });
 
-        const initialCareTeams = patients.map((pat) => ({
-          patientId: pat.id,
-          professionalIds: pat.careTeamProfessionalIds ||
-            pat.careTeamMembers?.map((m) => m.professionalId || m) ||
-            (isTherapistRestricted && loggedInDoctorId ? [loggedInDoctorId] : [])
-        }));
+        const initialCareTeams = patients.map((pat) => {
+          const docIds = extractCareTeamIdsFromPatient(pat);
+          return {
+            patientId: pat.id,
+            professionalIds: docIds.length > 0
+              ? docIds
+              : (isTherapistRestricted && loggedInDoctorId ? [loggedInDoctorId] : [])
+          };
+        });
 
         setCareTeams(initialCareTeams);
         return initialPatients;
@@ -723,8 +832,17 @@ export default function MonthlyScalePlannerView({
       });
 
       if (hasChanges) {
+        const syncedCareTeams = mergeCareTeamsWithPatients(careTeamsRef.current, updatedList, patients);
         setTimeout(() => {
-          runGeneration(updatedList, professionalAvailabilities, careTeams, fixedAppointments);
+          if (runGenerationRef.current) {
+            runGenerationRef.current(
+              updatedList,
+              professionalAvailabilitiesRef.current,
+              syncedCareTeams,
+              fixedAppointmentsRef.current,
+              selectedMonthRef.current
+            );
+          }
         }, 100);
         return updatedList;
       }
@@ -778,11 +896,10 @@ export default function MonthlyScalePlannerView({
         location: p.location,
         address: p.address,
         unavailabilityBlocks: p.unavailabilityBlocks || [],
-        careTeamProfessionalIds: (careTeams.find((c) => c.patientId === p.patientId)?.professionalIds ||
-          p.careTeamProfessionalIds || [])
+        careTeamProfessionalIds: resolveCareTeamForPatient(p, careTeams, patients)
       }))
     );
-  }, [patientsWithDemands, careTeams]);
+  }, [patientsWithDemands, careTeams, patients]);
 
   // Estado da escala gerada
   const [scaleResult, setScaleResult] = useState(() => {
@@ -849,6 +966,8 @@ export default function MonthlyScalePlannerView({
     setIsGenerating(true);
     setCommittedSuccess(false);
 
+    const effectiveCareTeams = mergeCareTeamsWithPatients(currentCareTeams, currentPatients, patientsRef.current);
+
     const demandsToRun = currentPatients.flatMap((p) =>
       p.demands.map((d) => ({
         id: d.id,
@@ -862,8 +981,7 @@ export default function MonthlyScalePlannerView({
         location: p.location,
         address: p.address,
         unavailabilityBlocks: p.unavailabilityBlocks || [],
-        careTeamProfessionalIds: (currentCareTeams.find((c) => c.patientId === p.patientId)?.professionalIds ||
-          p.careTeamProfessionalIds || [])
+        careTeamProfessionalIds: resolveCareTeamForPatient(p, effectiveCareTeams, patientsRef.current)
       }))
     );
 
@@ -876,13 +994,61 @@ export default function MonthlyScalePlannerView({
         month,
         demands: demandsToRun,
         availabilities: currentAvails,
-        careTeams: currentCareTeams,
+        careTeams: effectiveCareTeams,
         fixedAppointments: currentFixed
       });
 
       setScaleResult(result);
       setIsGenerating(false);
     }, 300);
+  };
+
+  // Mantém refs sempre atualizadas para evitar closures obsoletas em chamadas assíncronas
+  useEffect(() => {
+    selectedMonthRef.current = selectedMonth;
+    patientsRef.current = patients;
+    patientsWithDemandsRef.current = patientsWithDemands;
+    professionalAvailabilitiesRef.current = professionalAvailabilities;
+    careTeamsRef.current = careTeams;
+    fixedAppointmentsRef.current = fixedAppointments;
+    runGenerationRef.current = runGeneration;
+  });
+
+  // Sincroniza o filtro de profissional selecionado com o perfil e a equipe atual
+  useEffect(() => {
+    if (isTherapistRestricted && loggedInDoctorId) {
+      if (selectedDoctorFilter !== loggedInDoctorId) {
+        setSelectedDoctorFilter(loggedInDoctorId);
+      }
+      return;
+    }
+    if (!isTherapistRestricted && selectedDoctorFilter !== 'all') {
+      const existsInTeam = professionalAvailabilities.some(
+        (p) => String(p.professionalId) === String(selectedDoctorFilter)
+      );
+      if (!existsInTeam) {
+        setSelectedDoctorFilter('all');
+      }
+    }
+  }, [isTherapistRestricted, loggedInDoctorId, professionalAvailabilities, selectedDoctorFilter]);
+
+  const handleResetSessionFilters = () => {
+    if (!isTherapistRestricted) {
+      setSelectedDoctorFilter('all');
+    }
+    setSelectedPatientFilter('all');
+  };
+
+  const handleGoToQuickStep = (step) => {
+    setQuickStep(step);
+    if (
+      step === 2 &&
+      !hasSessionsForMonth(scaleResult, selectedMonth) &&
+      patientsWithDemands.length > 0 &&
+      professionalAvailabilities.length > 0
+    ) {
+      runGeneration(patientsWithDemands, professionalAvailabilities, careTeams, fixedAppointments, selectedMonth);
+    }
   };
 
   // Contexto sincronizado para o Copiloto IA da Escala
@@ -1421,9 +1587,10 @@ export default function MonthlyScalePlannerView({
     };
 
     // Care team do paciente
-    const patientCareTeamIds = patient.careTeamProfessionalIds ||
-      patient.careTeamMembers?.map((m) => m.professionalId || m) ||
-      professionalAvailabilities.map((p) => p.professionalId);
+    const extractedCareTeamIds = extractCareTeamIdsFromPatient(patient);
+    const patientCareTeamIds = extractedCareTeamIds.length > 0
+      ? extractedCareTeamIds
+      : professionalAvailabilities.map((p) => p.professionalId);
 
     const nextPatients = [...patientsWithDemands, newPatientItem];
     const nextCareTeams = [
@@ -1834,7 +2001,7 @@ export default function MonthlyScalePlannerView({
 
   // Sessões filtradas para exibição no calendário
   const filteredSessions = useMemo(() => {
-    if (!scaleResult) return [];
+    if (!scaleResult || !Array.isArray(scaleResult.plannedSessions)) return [];
     return scaleResult.plannedSessions.filter((s) => {
       const matchDoc = selectedDoctorFilter === 'all' || s.professionalId === selectedDoctorFilter;
       const matchPat = selectedPatientFilter === 'all' || s.patientId === selectedPatientFilter;
@@ -1852,12 +2019,28 @@ export default function MonthlyScalePlannerView({
     return map;
   }, [filteredSessions]);
 
-  const scaleDates = useMemo(() => {
-    if (!scaleResult) return [];
-    const dates = Array.from(new Set(scaleResult.plannedSessions.map((s) => s.date)));
-    dates.sort();
-    return dates;
-  }, [scaleResult]);
+  const filteredDates = useMemo(() => {
+    return Array.from(sessionsByDate.keys()).sort();
+  }, [sessionsByDate]);
+
+  const totalPlannedSessions = scaleResult?.plannedSessions?.length || 0;
+
+  const emptyScaleReason = useMemo(() => {
+    if (patientsWithDemands.length === 0) {
+      return 'Nenhum paciente foi adicionado à escala ainda. Volte ao Passo 1 ou adicione pacientes da base para gerar as sessões.';
+    }
+    if (professionalAvailabilities.length === 0) {
+      return 'Nenhum profissional está configurado na escala. Adicione ao menos um profissional ou terapeuta para calcular a grade.';
+    }
+    const effectiveTeams = mergeCareTeamsWithPatients(careTeams, patientsWithDemands, patients);
+    const hasAnyCareTeamLink = patientsWithDemands.some(
+      (p) => resolveCareTeamForPatient(p, effectiveTeams, patients).length > 0
+    );
+    if (!hasAnyCareTeamLink) {
+      return 'Nenhum paciente possui profissional vinculado no Care Team. Selecione ao menos um profissional para cada paciente e clique em gerar.';
+    }
+    return 'Nenhuma sessão foi gerada ainda para este mês. Clique em Gerar / Recalcular Escala abaixo.';
+  }, [patientsWithDemands, professionalAvailabilities, careTeams, patients]);
 
   return (
     <div className="planner-container">
@@ -2056,7 +2239,7 @@ export default function MonthlyScalePlannerView({
                   aria-selected={isActive}
                   aria-current={isActive ? 'step' : undefined}
                   className={`quick-step-btn ${isActive ? 'active' : ''} ${isDone ? 'done' : ''}`}
-                  onClick={() => setQuickStep(item.step)}
+                  onClick={() => handleGoToQuickStep(item.step)}
                 >
                   <span className="quick-step-number">
                     {isDone ? <CheckCircle2 size={16} /> : item.step}
@@ -2197,7 +2380,7 @@ export default function MonthlyScalePlannerView({
                   <button
                     type="button"
                     className="quick-primary-btn"
-                    onClick={() => setQuickStep(2)}
+                    onClick={() => handleGoToQuickStep(2)}
                   >
                     <span>Próximo: Gerar Grade</span>
                     <ArrowRight size={18} />
@@ -2303,13 +2486,35 @@ export default function MonthlyScalePlannerView({
                   </div>
                 </div>
 
-                {scaleDates.length === 0 ? (
-                  <div className="quick-empty-box">
-                    Nenhuma sessão gerada ainda. Clique em <strong>Gerar / Recalcular Escala</strong> acima.
+                {totalPlannedSessions === 0 ? (
+                  <div className="quick-empty-box" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+                    <span>{emptyScaleReason}</span>
+                    <button
+                      type="button"
+                      className="quick-primary-btn"
+                      onClick={() => runGeneration()}
+                      disabled={isGenerating}
+                    >
+                      <Sparkles size={16} />
+                      <span>{isGenerating ? 'Calculando Grade...' : 'Gerar / Recalcular Escala'}</span>
+                    </button>
+                  </div>
+                ) : filteredDates.length === 0 ? (
+                  <div className="quick-empty-box" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+                    <span>
+                      Nenhuma sessão encontrada para o filtro atual (há <strong>{totalPlannedSessions}</strong> sessão(ões) na escala).
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={handleResetSessionFilters}
+                    >
+                      Mostrar todas as sessões
+                    </button>
                   </div>
                 ) : (
                   <div className="quick-days-list">
-                    {scaleDates.map((dateStr) => {
+                    {filteredDates.map((dateStr) => {
                       const sessions = sessionsByDate.get(dateStr) || [];
                       if (sessions.length === 0) return null;
                       const dateObj = new Date(dateStr + 'T12:00:00Z');
@@ -2633,16 +2838,41 @@ export default function MonthlyScalePlannerView({
             </div>
           </div>
 
-          {scaleDates.length === 0 ? (
-            <div className="empty-planner-state">
+          {totalPlannedSessions === 0 ? (
+            <div className="empty-planner-state" style={{ gap: '0.85rem' }}>
               <div className="empty-planner-icon">
                 <CalendarDays size={32} />
               </div>
-              <p>Nenhuma sessão alocada para os filtros selecionados.</p>
+              <p style={{ margin: 0, maxWidth: '520px' }}>{emptyScaleReason}</p>
+              <button
+                type="button"
+                className="btn-generate-scale"
+                onClick={() => runGeneration()}
+                disabled={isGenerating}
+              >
+                <Sparkles size={16} />
+                <span>{isGenerating ? 'Calculando Escala...' : 'Gerar / Recalcular Escala'}</span>
+              </button>
+            </div>
+          ) : filteredDates.length === 0 ? (
+            <div className="empty-planner-state" style={{ gap: '0.85rem' }}>
+              <div className="empty-planner-icon">
+                <CalendarDays size={32} />
+              </div>
+              <p style={{ margin: 0 }}>
+                Nenhuma sessão encontrada para o filtro atual (há <strong>{totalPlannedSessions}</strong> sessão(ões) na escala).
+              </p>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleResetSessionFilters}
+              >
+                Mostrar todas as sessões
+              </button>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              {scaleDates.map((dateStr) => {
+              {filteredDates.map((dateStr) => {
                 const sessions = sessionsByDate.get(dateStr) || [];
                 if (sessions.length === 0) return null;
 
