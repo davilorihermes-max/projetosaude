@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import { authRoutes } from './routes/auth.routes.js';
 import { schedulerRoutes } from './routes/scheduler.routes.js';
 import { financialRoutes } from './routes/financial.routes.js';
+import { adminRoutes } from './routes/admin.routes.js';
 
 
 import fs from 'fs';
@@ -50,6 +51,7 @@ export function buildServer(): FastifyInstance {
   server.register(authRoutes, { prefix: '/api/auth' });
   server.register(schedulerRoutes, { prefix: '/api/scheduler' });
   server.register(financialRoutes, { prefix: '/api/financial' });
+  server.register(adminRoutes, { prefix: '/api/admin' });
 
   return server;
 }

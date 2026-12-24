@@ -9,6 +9,7 @@ import {
   upsertProfessionalExtendedMeta,
   getSecretaryDelegationsMap
 } from '../lib/extendedMetadata.js';
+import { isSuperAdminEmail } from '../lib/patientAccess.js';
 
 interface LoginBody {
   email?: string;
@@ -96,17 +97,27 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       });
     }
 
+    const isSuperAdmin = isSuperAdminEmail(user.email);
+    let effectiveRole = user.role;
+    if (isSuperAdmin && user.role !== 'ADMIN') {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { role: 'ADMIN' }
+      });
+      effectiveRole = 'ADMIN';
+    }
+
     // Geração do JWT contendo userId e role
     const token = app.jwt.sign(
       {
         userId: user.id,
-        role: user.role
+        role: effectiveRole
       },
       { expiresIn: '7d' }
     );
 
     const emailLower = (user.email || '').toLowerCase().trim();
-    const isSecretary = (user.role || '').toUpperCase() === 'SECRETARY';
+    const isSecretary = (effectiveRole || '').toUpperCase() === 'SECRETARY';
     let delegatedProfessionalIds: string[] | null | undefined;
     if (isSecretary) {
       const delegationsMap = await getSecretaryDelegationsMap();
@@ -122,7 +133,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role,
+        role: effectiveRole,
+        isSuperAdmin,
         avatar: emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null,
         professionalId: user.professional?.id || null,
         professional: user.professional || null,
@@ -226,6 +238,7 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         name: user.name,
         email: user.email,
         role: user.role,
+        isSuperAdmin: isSuperAdminEmail(user.email),
         professionalId: user.professional?.id || null,
         professional: user.professional || null
       }
@@ -266,11 +279,21 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       });
     }
 
+    const isSuperAdmin = isSuperAdminEmail(user.email);
+    let effectiveRole = user.role;
+    if (isSuperAdmin && user.role !== 'ADMIN') {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { role: 'ADMIN' }
+      });
+      effectiveRole = 'ADMIN';
+    }
+
     const emailLower = (user.email || '').toLowerCase().trim();
     const profMeta = user.professional?.id
       ? (await getProfessionalsExtendedMap())[user.professional.id] || {}
       : {};
-    const isSecretary = (user.role || '').toUpperCase() === 'SECRETARY';
+    const isSecretary = (effectiveRole || '').toUpperCase() === 'SECRETARY';
     let delegatedProfessionalIds: string[] | null | undefined;
     if (isSecretary) {
       const delegationsMap = await getSecretaryDelegationsMap();
@@ -280,6 +303,8 @@ export const authRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
     const enrichedUser = {
       ...user,
+      role: effectiveRole,
+      isSuperAdmin,
       phone: profMeta.phone || '',
       baseAddress: profMeta.baseAddress || '',
       avatar: profMeta.avatar || (emailLower === 'sabrinapradolucas@elohabilitar.com.br' ? '/avatars/sabrina-prado-lucas.png' : null),
