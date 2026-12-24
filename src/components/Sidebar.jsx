@@ -26,6 +26,7 @@ export default function Sidebar({
   doctor,
   currentUser,
   isSecretary = false,
+  isSuperAdmin = false,
   onOpenLoginModal,
   onOpenProfileModal
 }) {
@@ -37,7 +38,10 @@ export default function Sidebar({
     { id: 'patients', label: 'Pacientes & Domicílios', icon: Users },
     { id: 'professionals', label: 'Equipe & Profissionais', icon: UserCheck },
     { id: 'financial', label: 'Fechamento Mensal', icon: Wallet },
-    { id: 'clinic', label: 'Central Operacional', icon: Settings }
+    { id: 'clinic', label: 'Central Operacional', icon: Settings },
+    ...(isSuperAdmin
+      ? [{ id: 'admin', label: 'Módulo Administrador', icon: ShieldCheck, badge: 'Master' }]
+      : [])
   ];
 
   return (

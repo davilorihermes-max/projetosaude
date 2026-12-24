@@ -1,5 +1,5 @@
 // src/App.jsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Lock, KeyRound, UserPlus } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
@@ -8,6 +8,7 @@ import ScheduleView from './components/ScheduleView';
 import PatientsView from './components/PatientsView';
 import ProfessionalsView from './components/ProfessionalsView';
 import ClinicSettingsView from './components/ClinicSettingsView';
+import AdminModuleView from './components/AdminModuleView';
 import MonthlyScalePlannerView, {
   getPlannedAppointments,
   getInitialScaleSavedData,
@@ -59,6 +60,10 @@ export default function App() {
 
   // Main navigation tab
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [cloudRefreshTrigger, setCloudRefreshTrigger] = useState(0);
+  const refreshCoreDataFromCloud = useCallback(() => {
+    setCloudRefreshTrigger((prev) => prev + 1);
+  }, []);
 
   // Mobile-first simplified view mode (detects mobile screen or URL flag or user preference)
   const [forceDesktopMode, setForceDesktopMode] = useState(() => {
@@ -481,7 +486,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [currentUser]);
+  }, [currentUser, cloudRefreshTrigger]);
 
   // Sincroniza pacientes cadastrados no backend Fastify/Prisma (requer autenticação; terapeuta recebe APENAS seus pacientes)
   useEffect(() => {
@@ -620,13 +625,23 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [currentUser]);
+  }, [currentUser, cloudRefreshTrigger]);
 
-  // Controle de papel e escopo restrito do terapeuta / modo secretária
-  const isAdmin = isAdminUser(currentUser);
+  // Controle de papel e escopo restrito do terapeuta / modo secretária / Super Admin exclusivo
+  const isSuperAdmin =
+    Boolean(currentUser?.isSuperAdmin) ||
+    (currentUser?.email || '').toLowerCase().trim() === 'sergio.hermesmeyer@yahoo.com';
+  const isAdmin = isAdminUser(currentUser) || isSuperAdmin;
   const isSecretary = isSecretaryUser(currentUser);
   const canAccessClinical = canAccessClinicalRecords(currentUser);
   const isTherapistRestricted = isTherapistRestrictedUser(currentUser);
+
+  // Proteção de rota para o Módulo Administrador exclusivo
+  useEffect(() => {
+    if (activeTab === 'admin' && !isSuperAdmin) {
+      setActiveTab('dashboard');
+    }
+  }, [activeTab, isSuperAdmin]);
   const loggedInProfessionalId = useMemo(
     () => resolveUserProfessionalId(currentUser, doctors),
     [currentUser, doctors]
@@ -791,7 +806,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
       clearInterval(interval);
     };
-  }, [currentUser, isTherapistRestricted, loggedInProfessionalId, patients, doctors]);
+  }, [currentUser, isTherapistRestricted, loggedInProfessionalId, patients, doctors, cloudRefreshTrigger]);
 
   // Sincroniza e trava automaticamente o profissional selecionado para terapeutas (não-ADMIN)
   useEffect(() => {
@@ -1644,6 +1659,7 @@ export default function App() {
             doctor={currentUserDoctor || activeDoctor}
             currentUser={currentUser}
             isSecretary={isSecretary}
+            isSuperAdmin={isSuperAdmin}
             onOpenLoginModal={() => {
               setLoginModalTab('login');
               setIsLoginModalOpen(true);
@@ -1927,6 +1943,14 @@ export default function App() {
                       onResetData={handleResetData}
                       onOpenNewProfessional={isAdmin ? handleOpenNewProfessional : undefined}
                       onNavigateToProfessionals={() => setActiveTab('professionals')}
+                    />
+                  )}
+
+                  {activeTab === 'admin' && isSuperAdmin && (
+                    <AdminModuleView
+                      currentUser={currentUser}
+                      doctors={doctors}
+                      onDataMutated={refreshCoreDataFromCloud}
                     />
                   )}
                 </>
