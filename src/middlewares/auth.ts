@@ -1,5 +1,7 @@
 // src/middlewares/auth.ts
 import { FastifyRequest, FastifyReply } from 'fastify';
+import { prisma } from '../lib/prisma.js';
+import { isSuperAdminEmail } from '../lib/patientAccess.js';
 
 export interface JwtPayload {
   userId: string;
@@ -71,4 +73,31 @@ export function requireRole(...allowedRoles: string[]) {
       });
     }
   };
+}
+
+/**
+ * Middleware guard exclusivo do Módulo Administrador Master (Sergio Hermesmeyer).
+ * Valida o e-mail real diretamente no banco para evitar spoofing de token ou cache antigo.
+ */
+export async function requireSuperAdmin(request: FastifyRequest, reply: FastifyReply) {
+  if (!request.user?.userId) {
+    return reply.status(401).send({
+      statusCode: 401,
+      error: 'Unauthorized',
+      message: 'Usuário não autenticado'
+    });
+  }
+
+  const dbUser = await prisma.user.findUnique({
+    where: { id: request.user.userId },
+    select: { id: true, email: true, role: true }
+  });
+
+  if (!dbUser || !isSuperAdminEmail(dbUser.email)) {
+    return reply.status(403).send({
+      statusCode: 403,
+      error: 'Forbidden',
+      message: 'Acesso restrito ao Módulo Administrador Master (Sergio Hermesmeyer).'
+    });
+  }
 }

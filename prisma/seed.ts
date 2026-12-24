@@ -33,12 +33,12 @@ async function main() {
 
   await prisma.user.upsert({
     where: { email: 'sergio.hermesmeyer@yahoo.com' },
-    update: {},
+    update: { role: 'ADMIN' },
     create: {
       name: 'Sergio Hermesmeyer',
       email: 'sergio.hermesmeyer@yahoo.com',
       passwordHash: defaultPasswordHash,
-      role: 'PROFESSIONAL',
+      role: 'ADMIN',
       professional: {
         create: {
           crm: 'CREFITO-4/ES 993-F',
