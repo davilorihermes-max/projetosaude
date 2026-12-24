@@ -32,6 +32,7 @@ import {
 import { API_BASE_URL } from './services/apiConfig';
 import {
   isAdminUser,
+  isSuperAdminUser,
   isSecretaryUser,
   canAccessClinicalRecords,
   isTherapistRestrictedUser,
@@ -628,10 +629,8 @@ export default function App() {
   }, [currentUser, cloudRefreshTrigger]);
 
   // Controle de papel e escopo restrito do terapeuta / modo secretária / Super Admin exclusivo
-  const isSuperAdmin =
-    Boolean(currentUser?.isSuperAdmin) ||
-    (currentUser?.email || '').toLowerCase().trim() === 'sergio.hermesmeyer@yahoo.com';
-  const isAdmin = isAdminUser(currentUser) || isSuperAdmin;
+  const isSuperAdmin = isSuperAdminUser(currentUser);
+  const isAdmin = isAdminUser(currentUser);
   const isSecretary = isSecretaryUser(currentUser);
   const canAccessClinical = canAccessClinicalRecords(currentUser);
   const isTherapistRestricted = isTherapistRestrictedUser(currentUser);
